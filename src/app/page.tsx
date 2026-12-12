@@ -17,6 +17,7 @@ import ShopDetail from '@/components/shop/ShopDetail';
 import ShopForm, { makeDraft, type ShopDraft } from '@/components/shop/ShopForm';
 import ShopList from '@/components/shop/ShopList';
 import { Rating, ShopPhoto } from '@/components/shop/ShopCard';
+import type { SyncAction } from '@/components/sync/QuickSyncButtons';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
 import { useAllChanges, useMergedShops } from '@/lib/db';
@@ -96,7 +97,7 @@ function Explore({ shops }: { shops: MergedShop[] }) {
   const [expanded, setExpanded] = useState(false);
   const [width, setWidth] = useState<number>();
   const [height, setHeight] = useState<number>();
-  const [busy, setBusy] = useState<'refresh' | 'push' | null>(null);
+  const [busy, setBusy] = useState<SyncAction | null>(null);
   const [toast, setToast] = useState<{ message: string; identity?: boolean } | null>(null);
   const drag = useRef<{
     x: number;
@@ -267,7 +268,7 @@ function Explore({ shops }: { shops: MergedShop[] }) {
     }
   }
 
-  async function sync(action: 'refresh' | 'push') {
+  async function sync(action: SyncAction) {
     if (busy) return;
     const { token, authorName } = getSavedSyncIdentity();
     if (!token) {
@@ -352,6 +353,7 @@ function Explore({ shops }: { shops: MergedShop[] }) {
     '--panel-size': width ? 'min(' + width + 'px, 60vw)' : undefined,
     '--map-height': height ? 'clamp(100px,' + height + 'px,100% - 225px)' : undefined,
   } as CSSProperties;
+  const quickSync = { drafts, busy, onSync: sync };
 
   return (
     <>
@@ -365,9 +367,7 @@ function Explore({ shops }: { shops: MergedShop[] }) {
             if (!picking) setEditor({ draft: makeDraft() });
             setPicking(false);
           },
-          drafts,
-          busy,
-          sync,
+          quickSync,
         }}
       />
       <div ref={shell} className="explore-shell" style={style}>
@@ -411,6 +411,7 @@ function Explore({ shops }: { shops: MergedShop[] }) {
             )}
             <ShopList
               items={items}
+              quickSync={quickSync}
               categories={categories}
               view={view}
               area={!!area}

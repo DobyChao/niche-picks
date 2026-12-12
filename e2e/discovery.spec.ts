@@ -155,6 +155,7 @@ test('pending changes survive incomplete and unrelated pull results', async ({ p
   );
   await page.goto('/');
   await add(page, '同步测试店');
+  await expect(button(page, '快捷推送')).toBeHidden();
   await button(page, '打开菜单').click();
   await page.getByRole('button', { name: /快捷推送/ }).click();
   await expect(page.getByText('未设置同步身份')).toBeVisible();
@@ -182,6 +183,59 @@ test('pending changes survive incomplete and unrelated pull results', async ({ p
 
 test.describe('mobile', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('refresh and quick push work directly beside the list title', async ({ page }) => {
+    const reply = Promise.withResolvers<void>();
+    await page.route('**/api/sync/push', async (route) => {
+      await reply.promise;
+      await route.fulfill({ json: { ok: true, syncId: 'mobile', autoApproved: false } });
+    });
+    await openWithShops(page);
+    const heading = page.locator('.list-heading');
+    const refresh = heading.getByRole('button', { name: '刷新' });
+    const push = heading.getByRole('button', { name: '快捷推送' });
+    await expect(push).toBeVisible();
+    await expect(push).toBeDisabled();
+    await refresh.tap();
+    await expect(page.getByText('已刷新 3 家店铺、2 条点评')).toBeVisible();
+
+    await add(page, '手机同步测试');
+    await expect(push).toHaveText('1');
+    await expect(push).toHaveAccessibleDescription('快捷推送 1 条变更');
+    await push.tap();
+    await expect(push).toHaveAttribute('aria-busy', 'true');
+    await expect(push).toBeDisabled();
+    await expect(refresh).toBeDisabled();
+    reply.resolve();
+    await expect(page.getByText('已推送 1 条变更')).toBeVisible();
+    await expect(refresh).toBeEnabled();
+    await expect(push).toBeDisabled();
+    await expect(push).toHaveText('');
+  });
+
+  test('sync, sort and filter controls fit on small phones in both orientations', async ({ page }) => {
+    await page.goto('/');
+    for (const viewport of [
+      { width: 320, height: 568 },
+      { width: 667, height: 375 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const heading = page.locator('.list-heading');
+      const title = (await heading.getByRole('heading').boundingBox())!;
+      let right = title.x + title.width;
+      for (const name of ['刷新', '快捷推送', '最近更新', '筛选']) {
+        const control = heading.getByRole('button', { name, exact: true });
+        await expect(control).toBeVisible();
+        const box = (await control.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(right);
+        expect(box.y + box.height / 2).toBeCloseTo(title.y + title.height / 2, 0);
+        right = box.x + box.width;
+      }
+      const panel = (await page.getByRole('region', { name: '店铺列表' }).boundingBox())!;
+      expect(right).toBeLessThanOrEqual(panel.x + panel.width);
+    }
+  });
+
   test('mobile list and full map can both open stores and save visits', async ({ page }) => {
     await openWithShops(page);
     await button(page, '折叠列表').tap();

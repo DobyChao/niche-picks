@@ -5,7 +5,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
-  ArrowUpFromLine,
   ChevronDown,
   Cloud,
   Compass,
@@ -14,7 +13,6 @@ import {
   MapPin,
   MessageSquareText,
   Plus,
-  RefreshCw,
   ShieldCheck,
   UserRound,
   Users,
@@ -22,6 +20,7 @@ import {
 import { cn } from '@/lib/cn';
 import type { View } from '@/lib/guide';
 import CityPicker from '@/components/map/CityPicker';
+import QuickSyncButtons, { type QuickSyncProps } from '@/components/sync/QuickSyncButtons';
 
 const views = [
   { id: 'discover', label: '探索地图', Icon: Compass },
@@ -47,9 +46,7 @@ interface HomeProps {
   onAdd: () => void;
   city: City;
   onCity: (name?: string, center?: [number, number]) => void;
-  drafts: number;
-  busy: 'refresh' | 'push' | null;
-  sync: (action: 'refresh' | 'push') => void;
+  quickSync: QuickSyncProps;
 }
 
 export function SecondaryHeader() {
@@ -60,6 +57,7 @@ export default function NavHeader({ home }: { home?: HomeProps }) {
   const [menu, setMenu] = useState<'city' | 'profile' | null>(null);
   const header = useRef<HTMLElement>(null);
   const pathname = usePathname();
+  const drafts = home?.quickSync.drafts ?? 0;
   useEffect(() => {
     if (!menu) return;
     const outside = (event: PointerEvent) => {
@@ -163,7 +161,7 @@ export default function NavHeader({ home }: { home?: HomeProps }) {
         >
           <Cloud size={21} />
           <span>同步</span>
-          {!!home?.drafts && <b>{home.drafts > 99 ? '99+' : home.drafts}</b>}
+          {!!drafts && <b>{drafts > 99 ? '99+' : drafts}</b>}
         </Link>
         {home ? (
           <button className="nav-add" aria-label="新增店铺" onClick={home.onAdd}>
@@ -185,7 +183,7 @@ export default function NavHeader({ home }: { home?: HomeProps }) {
           >
             <Image src="/guide/avatar.webp" width={38} height={38} alt="" unoptimized />
             <ChevronDown size={15} />
-            {!!home?.drafts && <i className="draft-dot" />}
+            {!!drafts && <i className="draft-dot" />}
           </button>
           {menu === 'profile' && (
             <div className="float-panel profile-menu">
@@ -193,28 +191,7 @@ export default function NavHeader({ home }: { home?: HomeProps }) {
                 <Cloud size={17} />
                 同步管理
               </Link>
-              {home && (
-                <div className="flex items-center px-1.5 gap-1.5 pb-2">
-                  <button
-                    className="quick-sync"
-                    aria-label="刷新"
-                    disabled={!!home.busy}
-                    onClick={() => home.sync('refresh')}
-                  >
-                    <RefreshCw size={14} className={home.busy === 'refresh' ? 'animate-spin' : ''} />
-                    刷新
-                  </button>
-                  <button
-                    className="quick-sync"
-                    title={home.drafts ? '快捷推送' : '没有待推送的变更'}
-                    disabled={!!home.busy || !home.drafts}
-                    onClick={() => home.sync('push')}
-                  >
-                    <ArrowUpFromLine size={14} className={home.busy === 'push' ? 'animate-spin' : ''} />
-                    快捷推送{home.drafts || ''}
-                  </button>
-                </div>
-              )}
+              {home && <QuickSyncButtons {...home.quickSync} />}
               {pages.map(({ href, label, Icon }) => (
                 <Link className="menu-item" key={href} href={href} onClick={() => setMenu(null)}>
                   <Icon size={17} />

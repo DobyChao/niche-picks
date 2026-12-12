@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import {
+  ArrowDownWideNarrow,
   Check,
   ChevronDown,
   Ellipsis,
@@ -26,6 +27,7 @@ import {
 } from '@/lib/shop-list-prefs';
 import type { PersonalPlace } from '@/lib/personal';
 import type { View } from '@/lib/guide';
+import QuickSyncButtons, { type QuickSyncProps } from '@/components/sync/QuickSyncButtons';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
 import ShopCard from './ShopCard';
@@ -41,6 +43,7 @@ const titles = { discover: '发现好店', favorites: '我的收藏', visited: '
 
 interface Props {
   items: ShopListDisplayItem[];
+  quickSync: QuickSyncProps;
   query: Query;
   onQuery: (query: Query) => void;
   view: View;
@@ -191,6 +194,7 @@ function categoryOptions(categories: string[]): [string, string][] {
 
 export default function ShopList({
   items,
+  quickSync,
   query,
   onQuery,
   view,
@@ -213,6 +217,7 @@ export default function ShopList({
   const controls = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const count = countActiveFilters(query.filters) + Number(query.score > 0) + Number(query.price > 0);
+  const filterLabel = count ? `筛选 (${count})` : '筛选';
   const filtered = !!(query.text || query.group || count || area);
   const sortLabels: Record<ShopSort, string> = {
     updated: view === 'favorites' ? '最近收藏' : view === 'visited' ? '最近到访' : '最近更新',
@@ -320,14 +325,17 @@ export default function ShopList({
             {query.text ? '搜索结果' : titles[view]}
             <small>{items.length}</small>
           </h1>
+          <QuickSyncButtons {...quickSync} compact />
           <div className="relative flex items-center">
             <button
               className="list-sort"
+              aria-label={sortLabels[query.sort]}
               onClick={() => setMenu(menu === 'sort' ? null : 'sort')}
               aria-expanded={menu === 'sort'}
             >
-              {sortLabels[query.sort]}
-              <ChevronDown size={15} />
+              <span>{sortLabels[query.sort]}</span>
+              <ChevronDown className="sort-chevron" size={15} />
+              <ArrowDownWideNarrow className="sort-icon" size={17} />
             </button>
             {menu === 'sort' && (
               <div className="float-panel sort-menu">
@@ -345,9 +353,13 @@ export default function ShopList({
               </div>
             )}
             <i />
-            <button className={cn('list-sort', !!count && 'text-primary')} onClick={() => setMenu('filters')}>
+            <button
+              className={cn('list-sort list-filter', !!count && 'text-primary')}
+              aria-label={filterLabel}
+              onClick={() => setMenu('filters')}
+            >
               <SlidersHorizontal size={16} />
-              筛选{count ? ' (' + count + ')' : ''}
+              <span>{filterLabel}</span>
             </button>
           </div>
         </div>

@@ -111,7 +111,8 @@
 .sync-link:hover {
   color: var(--color-primary);
 }
-.sync-link b {
+.sync-link b,
+.list-sync b {
   border: 2px solid white;
   background: var(--color-primary);
   color: white;
@@ -502,6 +503,28 @@
   display: grid;
   place-items: center;
 }
+.list-sync,
+.sort-icon {
+  display: none;
+}
+.list-sync .round-tool {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  color: #565953;
+}
+.list-sync .round-tool:disabled:not([aria-busy='true']) {
+  color: #bcbeba;
+}
+.list-sync .round-tool:is(:active, [aria-busy='true']) {
+  color: var(--color-primary);
+}
+.list-sync b {
+  left: auto;
+  right: -3px;
+  top: -5px;
+  line-height: 15px;
+}
 .list-heading i {
   height: 13px;
   display: block;
@@ -518,6 +541,7 @@
   color: #565953;
 }
 .list-sort:hover,
+.list-sort.text-primary,
 .list-sort[aria-expanded='true'] {
   color: var(--color-primary);
 }
@@ -834,5 +858,62 @@
   .list-heading h1 {
     font-size: 16px;
     gap: 5px;
+  }
+}
+@media (max-width: 800px), (max-height: 500px) and (pointer: coarse) {
+  .list-sync {
+    display: flex;
+    margin: 0 auto 0 4px;
+  }
+  .list-heading {
+    white-space: nowrap;
+  }
+  @container (max-width:440px) {
+    .list-heading h1 {
+      font-size: clamp(16px, 5cqw, 18px);
+      gap: 5px;
+    }
+    .list-heading small {
+      font-size: 13px;
+      padding: 0 5px;
+    }
+    .list-heading i {
+      margin: 0 6px;
+    }
+    .list-sort {
+      gap: 3px;
+      font-size: 13px;
+    }
+    .list-sync .round-tool {
+      width: 36px;
+    }
+  }
+  @container (max-width:374px) {
+    .list-heading i,
+    .list-filter span {
+      display: none;
+    }
+    .list-filter {
+      width: 36px;
+      margin-right: -8px;
+      justify-content: center;
+    }
+    .sort-menu {
+      left: auto;
+      right: 0;
+    }
+  }
+  @container (max-width:319px) {
+    .list-sort span,
+    .sort-chevron {
+      display: none;
+    }
+    .sort-icon {
+      display: block;
+    }
+    .list-sort {
+      width: 36px;
+      justify-content: center;
+    }
   }
 }
