@@ -94,6 +94,8 @@ export function loadSortAnchor(): SortAnchor | null {
     const parsed = JSON.parse(raw);
     if (typeof parsed.lng !== 'number' || typeof parsed.lat !== 'number') return null;
     if (!parsed.label || !parsed.source || !parsed.updatedAt) return null;
+    // Old distance anchors could point to a fictional shop.
+    if (parsed.source === 'shop' && parsed.shopId?.startsWith('guide-')) return null;
     return parsed as SortAnchor;
   } catch {
     return null;

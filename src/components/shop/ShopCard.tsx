@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 import { Check, Heart, MapPin, Star, Store } from 'lucide-react';
 import type { MergedShop } from '@/lib/types';
 import { formatDistance } from '@/lib/geo';
-import { getArt, isExample } from '@/lib/guide';
+import { getArt } from '@/lib/guide';
 import type { PersonalPlace } from '@/lib/personal';
 
 export function ShopPhoto({ shop, photo }: { shop: MergedShop; photo?: Blob }) {
@@ -22,18 +22,6 @@ export function ShopPhoto({ shop, photo }: { shop: MergedShop; photo?: Blob }) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img ref={image} alt="店铺封面" className="object-cover w-full h-full" />;
   }
-  if (isExample(shop.id))
-    return (
-      <Image
-        loading="eager"
-        unoptimized
-        src={'/guide/' + art + '.webp'}
-        width={356}
-        height={356}
-        alt=""
-        className="object-cover w-full h-full"
-      />
-    );
   return (
     <span className="flex items-center justify-center h-full bg-[#f9f4ed] text-[#bba180]">
       {art ? (

@@ -18,7 +18,6 @@ class LocalDB extends Dexie {
   shopChanges!: Table<ShopChange, string>;
   reviewChanges!: Table<ReviewChange, string>;
   personal!: Table<PersonalPlace, string>;
-  exampleReviews!: Table<MergedReview, string>;
 
   constructor() {
     super('XiaozhongReviewDB_v2');
@@ -30,6 +29,7 @@ class LocalDB extends Dexie {
     });
     this.version(2).stores({
       personal: 'id',
+      // Keep the v2 store intact for existing installations. It is no longer read or written.
       exampleReviews: 'id, shopId',
     });
   }

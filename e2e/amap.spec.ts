@@ -1,5 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 
+// Run real SDK interactions in sequence so concurrent map loads don't interfere with drag events.
+if (process.env.AMAP_E2E) test.describe.configure({ mode: 'default' });
+
 const stores = [
   ['木浦喜肉堂·韩式烤肉', '餐饮服务', 120.2294, 30.1688, 'grill'],
   ['乡妹鱼庄(明星路店)', '餐饮服务', 120.2491, 30.1675, 'fish'],
@@ -60,6 +63,41 @@ test('food markers and card covers use dish names and tags even with a generic P
   await expect(page.getByRole('article')).toHaveCount(stores.length - 2);
   await page.getByRole('button', { name: '咖啡', exact: true }).click();
   await expect(page.getByRole('article')).toHaveCount(1);
+});
+
+test('zooming out replaces icons and labels with clickable shop counts', async ({ page }) => {
+  if (!process.env.AMAP_E2E) await page.route('https://webapi.amap.com/maps?**', (route) => route.abort());
+  await openHangzhou(page);
+  if (process.env.AMAP_E2E) await expect(page.locator('.map-credit.live')).toBeAttached({ timeout: 20000 });
+  const markers = page.locator('.shop-marker');
+  const zoomOut = page.getByRole('button', { name: '缩小' });
+  await expect(markers.locator('img')).toHaveCount(stores.length);
+  await zoomOut.click();
+  await expect(markers.locator('img, svg, span')).toHaveCount(0);
+  const readCounts = async () => (await markers.allTextContents()).map(Number).sort((a, b) => a - b);
+  const counts = await readCounts();
+  expect(counts).toContain(1);
+  expect(counts.some((count) => count > 1)).toBe(true);
+  expect(counts.reduce((sum, count) => sum + count, 0)).toBe(stores.length);
+
+  await page.getByRole('button', { name: stores[2][0], exact: true }).hover();
+  await expect(page.locator('.shop-marker.highlighted')).toHaveCount(1);
+  expect(await readCounts()).toEqual(counts);
+
+  const group = page.getByRole('button', { name: /^附近 \d+ 家店铺$/ }).first();
+  const count = Number(await group.innerText());
+  await group.click();
+  await expect(page.locator('.cluster-menu button')).toHaveCount(count + 1);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '放大' }).click();
+  await expect(markers.locator('img')).toHaveCount(stores.length);
+  await expect(markers.locator('span').first()).toBeVisible();
+
+  await zoomOut.click();
+  const single = markers.filter({ hasText: /^1$/ }).first();
+  const name = (await single.getAttribute('aria-label'))!.replace('地图标记 · ', '');
+  await single.click();
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
 });
 
 // The SDK reads the key from the application's build. No secrets or test hooks are shipped to the client.

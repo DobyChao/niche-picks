@@ -9,9 +9,12 @@ import type { MergedShop } from '@/lib/types';
 import { getArt } from '@/lib/guide';
 import { isLocated, type Point, type Position, type Size } from '@/lib/map-data';
 
+const MIN_ICON_ZOOM = 14;
+
 interface Pin {
   x: number;
   y: number;
+  showCount: boolean;
   labelWidth: number;
   shop: MergedShop & Point;
   others: MergedShop[];
@@ -21,14 +24,16 @@ export function placeMarkers(
   shops: MergedShop[],
   toScreen: (point: Point) => Position,
   size: Size,
-  focus?: string,
+  zoom: number,
+  selectedId?: string,
 ) {
   const placed: Pin[] = [];
   const compact = size.width <= 580 || size.height <= 460;
   const cell = compact ? 44 : 74;
   const labelWidth = compact ? 76 : 158;
   const grid = new Map<string, Pin[]>();
-  const located = shops.filter(isLocated).sort((a, b) => Number(b.id === focus) - Number(a.id === focus));
+  const located = shops.filter(isLocated);
+  if (selectedId) located.sort((a, b) => Number(b.id === selectedId) - Number(a.id === selectedId));
   for (const shop of located) {
     const { x, y } = toScreen(shop);
     if (x < -40 || x > size.width + 40 || y < -50 || y > size.height + 50) continue;
@@ -44,9 +49,10 @@ export function placeMarkers(
     }
     if (match) {
       match.others.push(shop);
+      match.showCount = true;
       continue;
     }
-    const pin = { x, y, shop, others: [], labelWidth };
+    const pin = { x, y, shop, others: [], labelWidth, showCount: zoom < MIN_ICON_ZOOM };
     const key = [gx, gy].join();
     grid.set(key, [...(grid.get(key) ?? []), pin]);
     placed.push(pin);
@@ -56,6 +62,7 @@ export function placeMarkers(
   const rowHeight = compact ? 20 : 28;
   const columns = Math.ceil((labelWidth + 5) / cell);
   for (const pin of placed) {
+    if (pin.showCount) continue;
     const gx = Math.floor(pin.x / cell);
     const gy = Math.floor(pin.y / cell);
     for (let i = gx - columns; i <= gx + columns; i++) {
@@ -130,40 +137,44 @@ export default function ShopMarker({
   onClick: () => void;
   onHover: (hover: boolean) => void;
 }) {
-  const art = getArt(pin.shop);
+  const art = !pin.showCount && getArt(pin.shop);
+  const count = pin.others.length + 1;
   const button = (
     <button
-      className={'shop-marker' + (active ? ' highlighted' : '')}
+      className={'shop-marker' + (pin.showCount ? ' shop-count' : '') + (active ? ' highlighted' : '')}
       style={map ? { left: 0, top: 0 } : { left: pin.x, top: pin.y }}
       onClick={onClick}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      title={pin.shop.name}
-      aria-label={
-        pin.others.length ? '附近 ' + (pin.others.length + 1) + ' 家店铺' : '地图标记 · ' + pin.shop.name
-      }
+      title={pin.showCount ? undefined : pin.shop.name}
+      aria-label={count > 1 ? '附近 ' + count + ' 家店铺' : '地图标记 · ' + pin.shop.name}
     >
-      {art ? (
-        <Image
-          src={'/guide/' + art + '-pin.webp'}
-          loading="eager"
-          unoptimized
-          alt=""
-          width={64}
-          height={64}
-          draggable={false}
-        />
+      {pin.showCount ? (
+        count
       ) : (
-        <MapPin size={40} strokeWidth={2} className="text-white fill-primary drop-shadow-md" />
+        <>
+          {art ? (
+            <Image
+              src={'/guide/' + art + '-pin.webp'}
+              loading="eager"
+              unoptimized
+              alt=""
+              width={64}
+              height={64}
+              draggable={false}
+            />
+          ) : (
+            <MapPin size={40} strokeWidth={2} className="text-white fill-primary drop-shadow-md" />
+          )}
+          <span
+            className={(labels && pin.labelWidth) || active ? '' : 'only-on-hover'}
+            style={{ maxWidth: active || !pin.labelWidth ? undefined : pin.labelWidth }}
+            aria-hidden
+          >
+            {pin.shop.name}
+          </span>
+        </>
       )}
-      {!!pin.others.length && <b>{pin.others.length + 1}</b>}
-      <span
-        className={(labels && pin.labelWidth) || active ? '' : 'only-on-hover'}
-        style={{ maxWidth: active || !pin.labelWidth ? undefined : pin.labelWidth }}
-        aria-hidden
-      >
-        {pin.shop.name}
-      </span>
     </button>
   );
   if (map)

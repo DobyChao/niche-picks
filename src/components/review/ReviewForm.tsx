@@ -1,9 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { isExample } from '@/lib/guide';
 import { getSavedSyncIdentity } from '@/lib/sync/auth';
-import { saveExampleReview, savePersonal } from '@/lib/personal';
+import { savePersonal } from '@/lib/personal';
 import { addReview, db, updateReview } from '@/lib/db';
 import type { MergedReview } from '@/lib/types';
 import Input from '@/components/ui/Input';
@@ -71,20 +70,14 @@ export default function ReviewForm({ shopId, review, onSubmit, onCancel }: Revie
         tags: tags.length > 0 ? tags : [],
       };
 
-      await db.transaction(
-        'rw',
-        [db.reviewChanges, db.localReviews, db.exampleReviews, db.personal],
-        async () => {
-          if (isExample(shopId)) {
-            await saveExampleReview(reviewData, review);
-          } else if (review) {
-            await updateReview(review.id, reviewData);
-          } else {
-            await addReview(reviewData);
-          }
-          if (!review) await savePersonal(shopId, { visited: new Date().toISOString() });
-        },
-      );
+      await db.transaction('rw', [db.reviewChanges, db.localReviews, db.personal], async () => {
+        if (review) {
+          await updateReview(review.id, reviewData);
+        } else {
+          await addReview(reviewData);
+          await savePersonal(shopId, { visited: new Date().toISOString() });
+        }
+      });
       onSubmit?.();
     } catch (err) {
       setErrors({ general: `保存失败: ${err instanceof Error ? err.message : '未知错误'}` });
@@ -168,7 +161,7 @@ export default function ReviewForm({ shopId, review, onSubmit, onCancel }: Revie
       />
 
       <p className="text-xs text-muted">
-        {isExample(shopId) ? '示例店铺的点评仅保存在本机。' : '点评会先保存为本机草稿，可在同步管理中提交。'}
+        点评会先保存为本机草稿，可在同步管理中提交。
         {!review && '提交后自动标记为去过。'}
       </p>
       <div className="flex gap-3 pt-1">

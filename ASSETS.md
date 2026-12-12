@@ -4,14 +4,14 @@
 
 [上海街道数据](public/guide/shanghai.json) 来自 © [OpenStreetMap 贡献者](https://www.openstreetmap.org/copyright)，通过 [Geofabrik 上海区域下载页](https://download.geofabrik.de/asia/china/shanghai.html) 取得。该衍生数据按 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 许可提供，可直接下载 JSON 文件。应用保留道路、水系、公园和轨道交通标注，裁剪、简化后转换为以东经 121.48、北纬 31.23 为原点的本地坐标。显示和搜索代码位于 [map-data.ts](src/lib/map-data.ts) 和 [draw-streets.ts](src/components/map/draw-streets.ts)。
 
-## 示例店铺和图片
+## 图片和图标
 
-[12 家示例店铺](src/lib/guide.ts) 的名称、地址、位置、价格、营业时间和点评均为虚构，仅用于体验产品。图像使用内置 ImageGen 生成，使用 Sharp 拆分、裁边和压缩。图片不是门店实拍。
+图像使用内置 ImageGen 生成，使用 Sharp 拆分、裁边和压缩。店铺默认使用[分类图标](src/lib/guide.ts)，也可以上传本机封面。
 
 | 用途 | 文件 |
 | --- | --- |
 | 应用标志和头像 | [定位标志](public/guide/mark.webp)、[头像](public/guide/avatar.webp)、[浏览器图标](src/app/icon.png) |
-| 门店封面 | `public/guide/<名称>.webp` |
+| 旧版封面素材，保留用于上传测试 | `public/guide/<名称>.webp` |
 | 地图贴纸和类别图标 | `public/guide/<名称>-pin.webp` |
 
 文件名按素材表顺序为 `coffee`、`noodles`、`bread`、`books`、`bar`、`cake`、`iced`、`bao`、`flowers`、`pizza`、`vinyl`、`tea`。

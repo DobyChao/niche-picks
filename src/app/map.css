@@ -46,9 +46,6 @@
 .map-credit.live {
   bottom: 26px;
 }
-.map-credit.live:has(span) ~ .map-scale {
-  bottom: 44px;
-}
 .map-credit a:hover {
   text-decoration: underline;
 }
@@ -257,20 +254,22 @@
   text-overflow: ellipsis;
   padding: 3px 9px;
 }
-.shop-marker b {
-  position: absolute;
-  right: -6px;
-  top: -5px;
+.shop-marker.shop-count {
+  width: max-content;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 7px;
+  border-radius: 99px;
   background: #262724;
   color: #fff;
   border: 2px solid white;
-  box-shadow: 0 2px 4px #0002;
-  min-width: 24px;
-  height: 24px;
-  border-radius: 30px;
-  padding: 0 5px;
-  font-size: 12px;
-  line-height: 20px;
+  box-shadow: var(--shadow-control);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.shop-count:is(.highlighted, :hover, :focus-visible) {
+  background: var(--color-primary-hover);
 }
 .shop-marker.highlighted,
 .shop-marker:hover,
@@ -410,9 +409,6 @@
     width: 31px;
     height: 31px;
   }
-  .map-credit span {
-    display: none;
-  }
 }
 @media (max-width: 619px), (max-width: 800px) and (min-height: 501px) {
   .shop-panel:not(.folded) + .explore-map .map-frame:has(.map-credit.live) {
@@ -427,9 +423,6 @@
   }
   .shop-panel:not(.folded) + .explore-map .map-credit.live {
     bottom: 32px;
-  }
-  .shop-panel:not(.folded) + .explore-map .map-credit span {
-    display: inline;
   }
   .shop-panel:not(.folded) + .explore-map .map-grid span {
     top: 5px;

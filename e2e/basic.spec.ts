@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openWithShops } from './shops';
 
 test.describe('小众点评 Basic E2E', () => {
   test('homepage loads with nav and main sections', async ({ page }) => {
@@ -15,6 +16,41 @@ test.describe('小众点评 Basic E2E', () => {
     // Map container is rendered (first child of main layout with overflow-hidden)
     const mapWrapper = page.getByTestId('map-surface');
     await expect(mapWrapper).toBeVisible();
+    await expect(page.getByRole('heading', { name: '还没有店铺' })).toBeVisible();
+    await expect(page.locator('.shop-marker')).toHaveCount(0);
+  });
+
+  test('legacy preferences cannot restore example shops or their distance anchors', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('guide_examples', 'true');
+      localStorage.setItem(
+        'shop_list_anchor',
+        JSON.stringify({
+          source: 'shop',
+          label: '梧桐里咖啡',
+          shopId: 'guide-coffee',
+          lng: 121.46,
+          lat: 31.23,
+          updatedAt: '2026-01-01',
+        }),
+      );
+    });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: '还没有店铺' })).toBeVisible();
+    await expect(page.locator('.shop-marker, .anchor-dot')).toHaveCount(0);
+    await page.getByRole('button', { name: '打开菜单' }).click();
+    await expect(page.getByText(/示例店铺/)).toHaveCount(0);
+  });
+
+  test('the friends page links to ZigZagK and both map providers', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: '打开菜单' }).click();
+    await page.getByRole('link', { name: '友情链接' }).click();
+    const blog = page.getByRole('link', { name: /ZigZagK/ });
+    await expect(blog).toHaveAttribute('href', 'https://zigzagk.top/');
+    await expect(blog).toHaveAttribute('target', '_blank');
+    await expect(page.getByRole('link', { name: /OpenStreetMap 由社区/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /高德地图/ })).toBeVisible();
   });
 
   test('can add a shop via modal form', async ({ page }) => {
@@ -319,7 +355,7 @@ test.describe('Map Search', () => {
   });
 
   test('search matches local shops and opens the selected shop', async ({ page }) => {
-    await page.goto('/');
+    await openWithShops(page);
 
     await page.getByRole('button', { name: '搜索地点' }).click();
     await page.locator('input[placeholder="搜索地点..."]').fill('咖啡');

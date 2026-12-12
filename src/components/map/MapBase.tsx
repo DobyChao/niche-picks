@@ -15,7 +15,6 @@ interface Props {
   size: Size;
   data: Streets | null;
   labels: boolean;
-  exampleMode: boolean;
   pins: { x: number; y: number }[];
 }
 
@@ -29,7 +28,6 @@ export default function MapBase({
   size,
   data,
   labels,
-  exampleMode,
   pins,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -132,7 +130,6 @@ export default function MapBase({
           </div>
         ))}
       <div className={'map-credit' + (liveMap ? ' live' : '')}>
-        {exampleMode && <span>含示例店铺</span>}
         {!liveMap && offline && (
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
             © OpenStreetMap

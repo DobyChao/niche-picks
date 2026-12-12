@@ -19,11 +19,11 @@ import ShopList from '@/components/shop/ShopList';
 import { Rating, ShopPhoto } from '@/components/shop/ShopCard';
 import Button from '@/components/ui/Button';
 import Modal from '@/components/ui/Modal';
-import { db, useAllChanges, useLiveQuery, useMergedShops } from '@/lib/db';
-import type { MergedReview, MergedShop } from '@/lib/types';
+import { useAllChanges, useMergedShops } from '@/lib/db';
+import type { MergedShop } from '@/lib/types';
 import { savePersonal, usePersonal } from '@/lib/personal';
-import { isExample, withExampleReviews, type View } from '@/lib/guide';
-import { discover, defaultAnchor, initialQuery, type Query } from '@/lib/discovery';
+import type { View } from '@/lib/guide';
+import { discover, initialQuery, type Query } from '@/lib/discovery';
 import {
   createAnchor,
   extractCategories,
@@ -62,41 +62,28 @@ function loadCity(): City {
   return { name: '上海', auto: true };
 }
 
-function initialExamples(empty: boolean) {
-  const flag = localStorage.getItem('guide_examples');
-  if (flag !== null) return flag === 'true';
-  return empty && !getSavedSyncIdentity().token;
-}
-
 interface Editor {
   shop?: MergedShop;
   draft: ShopDraft;
 }
-interface Props {
-  local: MergedShop[];
-  demoReviews: MergedReview[];
-}
 
 export default function HomePage() {
-  const local = useMergedShops();
-  const examples = useLiveQuery(() => db.exampleReviews.toArray(), []);
-  if (!local || !examples)
+  const shops = useMergedShops();
+  if (!shops)
     return (
       <div className="flex items-center justify-center h-full bg-white">
         <LoaderCircle className="text-primary animate-spin" aria-label="正在打开店铺地图" />
       </div>
     );
-  return <Explore local={local} demoReviews={examples} />;
+  return <Explore shops={shops} />;
 }
 
-function Explore({ local, demoReviews }: Props) {
+function Explore({ shops }: { shops: MergedShop[] }) {
   const [view, setView] = useState(currentView);
-  const [showExamples, setExamples] = useState(() => initialExamples(!local.length));
   const [query, setQuery] = useState<Query>(() => ({ ...initialQuery, ...loadShopListPrefs() }));
   const [anchor, setAnchor] = useState(loadSortAnchor);
   const [area, setArea] = useState<string[] | null>(null);
   const [city, setCity] = useState(loadCity);
-  const examples = showExamples && city.name === '上海';
   const [gps, setGps] = useState<SortAnchor | null>(null);
   const [active, setActive] = useState(currentShop);
   const previousCamera = useRef<Camera | null>(null);
@@ -125,11 +112,7 @@ function Explore({ local, demoReviews }: Props) {
   const changes = useAllChanges();
   const drafts = changes?.filter((c) => c.status === 'draft').length ?? 0;
   const notify = useCallback((message: string, identity?: boolean) => setToast({ message, identity }), []);
-  const displayAnchor = anchor ?? gps ?? (examples ? defaultAnchor : null);
-  const shops = useMemo(
-    () => (examples ? local.concat(withExampleReviews(demoReviews)) : local),
-    [examples, local, demoReviews],
-  );
+  const displayAnchor = anchor ?? gps;
   const categories = useMemo(() => extractCategories(shops), [shops]);
   const selected = shops.find((shop) => shop.id === active);
   const items = useMemo(
@@ -166,9 +149,6 @@ function Explore({ local, demoReviews }: Props) {
   useEffect(() => {
     if (selectedLng != null && selectedLat != null) map.current?.fly({ lng: selectedLng, lat: selectedLat });
   }, [active, selectedLng, selectedLat]);
-  useEffect(() => {
-    localStorage.setItem('guide_examples', String(showExamples));
-  }, [showExamples]);
   const { sort, filters, price, score, group } = query;
   useEffect(() => {
     saveShopListPrefs({ sort, filters, price, score, group });
@@ -200,19 +180,7 @@ function Explore({ local, demoReviews }: Props) {
     setEditor(null);
     reset();
     const matches = discover(shops, personal, next, initialQuery, null, null).map((i) => i.shop);
-    if (examples && next === 'discover') map.current?.reset();
-    else if (matches.some(isLocated)) map.current?.fit(matches);
-  }
-
-  function toggleExamples() {
-    setExamples(!examples);
-    showList();
-    reset();
-    if (!examples) {
-      map.current?.reset();
-      changeCity('上海');
-    } else if (local.some(isLocated)) map.current?.fit(local);
-    notify(examples ? '示例店铺已隐藏' : '已显示上海示例店铺');
+    if (matches.some(isLocated)) map.current?.fit(matches);
   }
 
   function changeCity(name?: string, center?: [number, number]) {
@@ -223,7 +191,6 @@ function Explore({ local, demoReviews }: Props) {
     reset();
     if (name === '上海') map.current?.reset();
     else map.current?.fly({ lng: center[0], lat: center[1] }, 13);
-    if (name !== '上海' && examples) notify('已离开上海，示例店铺已隐藏');
     if (anchor) {
       setAnchor(null);
       saveSortAnchor(null);
@@ -253,9 +220,7 @@ function Explore({ local, demoReviews }: Props) {
       return;
     }
     showList();
-    if (examples && view === 'discover' && !area && items.some((item) => isExample(item.shop.id)))
-      map.current?.reset();
-    else if (items.some((item) => isLocated(item.shop))) map.current?.fit(items.map((item) => item.shop));
+    if (items.some((item) => isLocated(item.shop))) map.current?.fit(items.map((item) => item.shop));
   }
   function draw() {
     const choices = visible.length > 1 ? visible.filter((s) => s.id !== random?.id) : visible;
@@ -298,9 +263,7 @@ function Explore({ local, demoReviews }: Props) {
         query.filters.category !== next.filters.category)
     ) {
       const found = discover(shops, personal, view, next, displayAnchor, null).map((item) => item.shop);
-      if (found.some(isLocated) && (!examples || found.every((shop) => !isExample(shop.id))))
-        map.current?.fit(found);
-      else if (examples && found.length) map.current?.reset();
+      if (found.some(isLocated)) map.current?.fit(found);
     }
   }
 
@@ -398,8 +361,6 @@ function Explore({ local, demoReviews }: Props) {
           onView: switchView,
           city,
           onCity: changeCity,
-          examples,
-          onExamples: toggleExamples,
           onAdd: () => {
             if (!picking) setEditor({ draft: makeDraft() });
             setPicking(false);
@@ -474,12 +435,7 @@ function Explore({ local, demoReviews }: Props) {
                 key={selected.id}
                 shop={selected}
                 personal={personal?.get(selected.id)}
-                demoReviews={demoReviews}
                 onBack={back}
-                onMap={() => {
-                  if (isLocated(selected)) map.current?.fly(selected);
-                  setExpanded(true);
-                }}
                 onFavorite={() => mark(selected, 'favorite')}
                 onVisit={() => mark(selected, 'visited')}
                 onEdit={() =>
@@ -517,7 +473,6 @@ function Explore({ local, demoReviews }: Props) {
             onArea={setArea}
             notify={notify}
             onRandom={draw}
-            exampleMode={examples}
           />
         </section>
       </div>

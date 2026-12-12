@@ -53,10 +53,7 @@ function IdentityForm() {
       setAuthorName(nextAuthorName);
       setHasSavedIdentity(true);
 
-      if (!hasSavedIdentity) {
-        localStorage.setItem('guide_examples', 'false');
-        localStorage.removeItem('map_viewport');
-      }
+      if (!hasSavedIdentity) localStorage.removeItem('map_viewport');
       const pullResult = await autoPullIfReady(true);
       if (pullResult.status === 'success') {
         const total = pullResult.shopCount + pullResult.reviewCount;

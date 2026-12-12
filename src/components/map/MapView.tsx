@@ -29,7 +29,6 @@ import {
 import type { MergedShop } from '@/lib/types';
 import { addressOf, type AmapInstance } from '@/lib/amap';
 import { wgs84ToGcj02 } from '@/lib/geo';
-import { isExample } from '@/lib/guide';
 import { createAnchor, type SortAnchor } from '@/lib/shop-list-prefs';
 import {
   fitPoints,
@@ -84,7 +83,6 @@ interface Props {
   onArea: (ids: string[] | null) => void;
   area: boolean;
   notify: (message: string) => void;
-  exampleMode: boolean;
 }
 
 function initialCamera(shops: MergedShop[], size: Size) {
@@ -94,7 +92,7 @@ function initialCamera(shops: MergedShop[], size: Size) {
   } catch {
     /* use default */
   }
-  return shops.some((s) => isExample(s.id)) ? guideCamera(size) : fitPoints(shops.filter(isLocated), size);
+  return fitPoints(shops.filter(isLocated), size);
 }
 
 export default function MapView({
@@ -119,7 +117,6 @@ export default function MapView({
   onArea,
   area,
   notify,
-  exampleMode,
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
@@ -274,13 +271,10 @@ export default function MapView({
         notify('这些店铺还没有地图位置');
         return;
       }
-      if (located.length === allShops.length && located.every((p) => isExample(p.id))) reset();
-      else {
-        move(fitPoints(located, size));
-        setMoved(false);
-      }
+      move(fitPoints(located, size));
+      setMoved(false);
     },
-    [move, notify, size, reset, allShops.length],
+    [move, notify, size],
   );
 
   useImperativeHandle(
@@ -338,10 +332,12 @@ export default function MapView({
       liveMap ? liveMap.lngLatToContainer([point.lng, point.lat]) : project(point, camera, size),
     [liveMap, camera, size],
   );
+  // Hover should highlight the existing group without changing its members or location.
   const pins = useMemo(
-    () => placeMarkers(shops, toScreen, size, hoveredId || selectedId),
-    [shops, toScreen, size, hoveredId, selectedId],
+    () => placeMarkers(shops, toScreen, size, camera.zoom, selectedId),
+    [shops, toScreen, size, camera.zoom, selectedId],
   );
+  const focusedId = hoveredId ?? selectedId;
   function select(shop: MergedShop) {
     close();
     if (anchorPick && isLocated(shop)) {
@@ -397,7 +393,6 @@ export default function MapView({
             camera={camera}
             size={size}
             labels={showLabels}
-            exampleMode={exampleMode}
           />
           {!liveMap && <MapGestures size={size} camera={camera} onMove={move} onPick={choose} />}
           {pins.map((pin) => (
@@ -406,7 +401,7 @@ export default function MapView({
               key={pin.shop.id}
               pin={pin}
               labels={showNames}
-              active={pin.shop.id === (hoveredId || selectedId)}
+              active={pin.shop.id === focusedId || pin.others.some((shop) => shop.id === focusedId)}
               onHover={(active) => onHover(active ? pin.shop.id : undefined)}
               onClick={() => {
                 if (!pin.others.length) return select(pin.shop);

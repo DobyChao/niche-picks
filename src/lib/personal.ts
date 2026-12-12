@@ -1,5 +1,4 @@
 import { db, useLiveQuery } from '@/lib/db';
-import type { MergedReview } from '@/lib/types';
 
 export interface PersonalPlace {
   id: string;
@@ -22,21 +21,5 @@ export async function savePersonal(id: string, patch: Partial<Omit<PersonalPlace
     const next = { ...current, id, ...patch };
     if (next.favorite || next.visited || next.photo) await db.personal.put(next);
     else await db.personal.delete(id);
-  });
-}
-
-export async function saveExampleReview(
-  data: Pick<MergedReview, 'shopId' | 'author' | 'rating' | 'content' | 'tags' | 'visitDate' | 'avgPrice'>,
-  review?: MergedReview,
-) {
-  const now = new Date().toISOString();
-  await db.exampleReviews.put({
-    ...data,
-    id: review?.id ?? crypto.randomUUID(),
-    createdAt: review?.createdAt ?? now,
-    updatedAt: now,
-    isDeleted: false,
-    _syncBadge: 'synced',
-    _syncId: null,
   });
 }

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openWithShops } from './shops';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const places = (page: Page) => page.getByRole('region', { name: '店铺列表' }).getByRole('article');
@@ -10,7 +11,7 @@ async function add(page: Page, name: string) {
 }
 
 test('the list and map share category, price, rating and address filters', async ({ page }) => {
-  await page.goto('/');
+  await openWithShops(page);
   await button(page, '咖啡').click();
   await expect(places(page)).toHaveCount(2);
   await expect(page.getByRole('button', { name: /地图标记/ })).toHaveCount(2);
@@ -34,12 +35,12 @@ test('the list and map share category, price, rating and address filters', async
   await expect(places(page).first()).toContainText('4.9');
 });
 
-test('favorites, visits and example reviews survive reload and stay out of sync', async ({ page }) => {
-  await page.goto('/');
-  await button(page, '收藏 梧桐里咖啡').click();
+test('favorites and visits stay local after deleting a draft review', async ({ page }) => {
+  await openWithShops(page);
+  await button(page, '收藏 常青书店').click();
   await page.getByRole('link', { name: '我的收藏' }).click();
   await expect(places(page)).toHaveCount(1);
-  await button(page, '梧桐里咖啡').click();
+  await button(page, '常青书店').click();
   await button(page, '写点评').click();
   await page.locator('#review-content').fill('沿路探店的好时光');
   await page.getByRole('slider').fill('0');
@@ -47,10 +48,10 @@ test('favorites, visits and example reviews survive reload and stay out of sync'
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('沿路探店的好时光')).toBeVisible();
   await page.reload();
-  await expect(button(page, '取消收藏 梧桐里咖啡')).toBeVisible();
+  await expect(button(page, '取消收藏 常青书店')).toBeVisible();
   await page.getByRole('link', { name: '探店足迹' }).click();
   await expect(places(page)).toHaveCount(1);
-  await button(page, '梧桐里咖啡').click();
+  await button(page, '常青书店').click();
   await expect(page.getByText('沿路探店的好时光')).toBeVisible();
   await button(page, '删除点评').click();
   await button(page, '删除').click();
@@ -109,7 +110,7 @@ test('zero rating is stored, aggregated, edited and removed together with a new 
 });
 
 test('random picker respects category and never repeats the current suggestion', async ({ page }) => {
-  await page.goto('/');
+  await openWithShops(page);
   await button(page, '咖啡').click();
   await button(page, '随机探店').click();
   const title = page.getByRole('dialog').getByRole('heading');
@@ -123,14 +124,15 @@ test('random picker respects category and never repeats the current suggestion',
 });
 
 test('pan, zoom, select within area, and reset a persistent distance anchor', async ({ page }) => {
-  await page.goto('/');
+  await openWithShops(page);
+  const total = await places(page).count();
   const map = page.getByTestId('map-surface');
   await button(page, '放大').click();
   await map.focus();
   await page.keyboard.press('ArrowLeft');
   await button(page, '搜索此区域').click();
   await expect(button(page, '取消区域筛选')).toBeVisible();
-  expect(await places(page).count()).toBeLessThan(12);
+  expect(await places(page).count()).toBeLessThan(total);
   await button(page, '取消区域筛选').click();
   await button(page, '地图图层').click();
   await button(page, '设置距离起点').click();
@@ -181,7 +183,7 @@ test('pending changes survive incomplete and unrelated pull results', async ({ p
 test.describe('mobile', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   test('mobile list and full map can both open stores and save visits', async ({ page }) => {
-    await page.goto('/');
+    await openWithShops(page);
     await button(page, '折叠列表').tap();
     await button(page, '地图标记 · 梧桐里咖啡').tap();
     await button(page, '去过').tap();
@@ -197,15 +199,15 @@ test.describe('mobile', () => {
 test('detail links restore the shop and browser back preserves the filtered list and zoom', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openWithShops(page);
   await button(page, '咖啡').click();
   await button(page, '放大').click();
   const savedViewport = () => page.evaluate(() => localStorage.getItem('map_viewport'));
   await expect.poll(savedViewport).toBeTruthy();
   const before = await savedViewport();
   await button(page, '梧桐里咖啡').click();
-  await expect(page).toHaveURL(/shop=guide-coffee/);
-  await expect(button(page, '看地图')).toBeVisible();
+  await expect(page).toHaveURL(/shop=coffee/);
+  await expect(page.getByRole('link', { name: '导航' })).toBeVisible();
   await expect.poll(savedViewport).not.toBe(before);
   await page.goBack();
   await expect(places(page)).toHaveCount(2);
@@ -221,7 +223,7 @@ test('detail links restore the shop and browser back preserves the filtered list
 
 test('small phones show a single-line brand and direct access to personal lists', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto('/');
+  await openWithShops(page);
   await expect(button(page, '梧桐里咖啡')).toBeVisible();
   expect(
     (await page.getByRole('link', { name: '小众点评首页' }).locator('span').boundingBox())?.height,
@@ -230,7 +232,7 @@ test('small phones show a single-line brand and direct access to personal lists'
   await page.getByRole('link', { name: '我的收藏' }).click();
   await expect(page.getByRole('heading', { name: '还没有收藏' })).toBeVisible();
   await button(page, '去探索').click();
-  await expect(places(page)).toHaveCount(12);
+  await expect(places(page)).toHaveCount(3);
 });
 
 test('upgrading an existing local database preserves shops, original data, and unsubmitted drafts', async ({

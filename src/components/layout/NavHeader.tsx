@@ -6,7 +6,6 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
   ArrowUpFromLine,
-  Check,
   ChevronDown,
   Cloud,
   Compass,
@@ -16,7 +15,6 @@ import {
   MessageSquareText,
   Plus,
   RefreshCw,
-  Settings2,
   ShieldCheck,
   UserRound,
   Users,
@@ -47,8 +45,6 @@ interface HomeProps {
   view: View;
   onView: (view: View) => void;
   onAdd: () => void;
-  examples: boolean;
-  onExamples: () => void;
   city: City;
   onCity: (name?: string, center?: [number, number]) => void;
   drafts: number;
@@ -225,21 +221,6 @@ export default function NavHeader({ home }: { home?: HomeProps }) {
                   {label}
                 </Link>
               ))}
-              {home && (
-                <div className="border-t border-border mt-1 pt-1">
-                  <button
-                    className="menu-item"
-                    aria-pressed={home.examples}
-                    onClick={() => {
-                      home.onExamples();
-                      setMenu(null);
-                    }}
-                  >
-                    <Settings2 size={17} />
-                    显示上海示例店铺{home.examples && <Check className="ml-auto" size={15} />}
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>

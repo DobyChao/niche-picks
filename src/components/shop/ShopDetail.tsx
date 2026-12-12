@@ -10,7 +10,6 @@ import {
   Footprints,
   MapPin,
   Navigation,
-  Map,
   Link2,
   Pencil,
   PenLine,
@@ -19,7 +18,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  db,
   deleteReview,
   deleteShop,
   getOriginalReview,
@@ -27,7 +25,6 @@ import {
   useLiveQuery,
   useMergedReviews,
 } from '@/lib/db';
-import { examples, isExample } from '@/lib/guide';
 import { isLocated } from '@/lib/map-data';
 import type { MergedShop, MergedReview } from '@/lib/types';
 import type { PersonalPlace } from '@/lib/personal';
@@ -55,7 +52,7 @@ function ReviewItem({
     [review.id, review._syncBadge],
   );
   const item = (showOriginal && original) || review;
-  const canEdit = !isExample(review.id) && review._syncBadge !== 'pending';
+  const canEdit = review._syncBadge !== 'pending';
   return (
     <article className="py-4 border-b last:border-0 border-border">
       <div className="flex gap-2 items-center">
@@ -108,10 +105,8 @@ function ReviewItem({
 
 interface Props {
   shop: MergedShop;
-  demoReviews: MergedReview[];
   personal?: PersonalPlace;
   onBack: () => void;
-  onMap: () => void;
   onEdit: () => void;
   onFavorite: () => void;
   onVisit: () => void;
@@ -121,10 +116,8 @@ interface Props {
 
 export default function ShopDetail({
   shop,
-  demoReviews,
   personal,
   onBack,
-  onMap,
   onEdit,
   onFavorite,
   onVisit,
@@ -139,17 +132,10 @@ export default function ShopDetail({
     [shop.id, shop._syncBadge],
   );
   const [remove, setRemove] = useState<'shop' | MergedReview | null>(null);
-  const demo = isExample(shop.id);
-  const reviews = demo
-    ? [
-        ...demoReviews.filter((r) => r.shopId === shop.id),
-        ...examples.find((s) => s.shop.id === shop.id)!.reviews,
-      ]
-    : [...(local ?? [])];
-  reviews.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const reviews = [...(local ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const info = (showOriginal && original) || shop;
   const visited = !!personal?.visited;
-  const canEdit = !demo && shop._syncBadge !== 'pending';
+  const canEdit = shop._syncBadge !== 'pending';
   async function confirmDelete() {
     if (!remove) return;
     try {
@@ -158,8 +144,7 @@ export default function ShopDetail({
         onBack();
         notify('店铺已删除');
       } else {
-        if (demo) await db.exampleReviews.delete(remove.id);
-        else await deleteReview(remove.id);
+        await deleteReview(remove.id);
         notify('点评已删除');
       }
     } catch {
@@ -194,7 +179,7 @@ export default function ShopDetail({
           返回列表
         </button>
         <div className="flex gap-2 items-center">
-          {!demo && shop._syncBadge === 'synced' && (
+          {shop._syncBadge === 'synced' && (
             <button className="round-tool" title="复制店铺链接" aria-label="复制店铺链接" onClick={copyLink}>
               <Link2 size={18} />
             </button>
@@ -214,7 +199,6 @@ export default function ShopDetail({
               </button>
             </>
           )}
-          {demo && <Badge variant="muted">虚构示例</Badge>}
           <FavoriteButton shop={shop} saved={!!personal?.favorite} onToggle={onFavorite} />
         </div>
       </div>
@@ -290,35 +274,23 @@ export default function ShopDetail({
                 <Flag size={15} />
                 设为起点
               </Button>
-              {demo ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="h-10 flex-1 whitespace-nowrap text-sm"
-                  onClick={onMap}
-                >
-                  <Map size={15} />
-                  看地图
-                </Button>
-              ) : (
-                <a
-                  className="flex-1 min-w-20 h-10 flex gap-1.5 justify-center items-center text-sm text-primary-hover bg-primary-muted font-semibold rounded-[10px]"
-                  href={
-                    'https://uri.amap.com/navigation?to=' +
-                    info.lng +
-                    ',' +
-                    info.lat +
-                    ',' +
-                    encodeURIComponent(info.name) +
-                    '&mode=walk&coordinate=gaode'
-                  }
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <Navigation size={15} />
-                  导航
-                </a>
-              )}
+              <a
+                className="flex-1 min-w-20 h-10 flex gap-1.5 justify-center items-center text-sm text-primary-hover bg-primary-muted font-semibold rounded-[10px]"
+                href={
+                  'https://uri.amap.com/navigation?to=' +
+                  info.lng +
+                  ',' +
+                  info.lat +
+                  ',' +
+                  encodeURIComponent(info.name) +
+                  '&mode=walk&coordinate=gaode'
+                }
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Navigation size={15} />
+                导航
+              </a>
             </>
           )}
         </div>

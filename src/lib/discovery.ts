@@ -6,7 +6,7 @@ import {
   type SortAnchor,
   DEFAULT_FILTERS,
 } from './shop-list-prefs';
-import { GUIDE_CENTER, isExample, quickCategory, type View } from './guide';
+import { quickCategory, type View } from './guide';
 import type { PersonalPlace } from './personal';
 
 export interface Query {
@@ -26,12 +26,6 @@ export const initialQuery: Query = {
   score: 0,
   price: 0,
 };
-export const defaultAnchor: SortAnchor = {
-  ...GUIDE_CENTER,
-  source: 'map_center',
-  label: '上海市中心',
-  updatedAt: '',
-};
 
 export function discover(
   shops: MergedShop[],
@@ -45,7 +39,6 @@ export function discover(
   const { group, sort, filters, score, price, text } = query;
   const available = shops.filter((shop) => {
     if (inArea && !inArea.has(shop.id)) return false;
-    if (filters.syncBadge && isExample(shop.id)) return false;
     if (view === 'favorites' && !personal?.get(shop.id)?.favorite) return false;
     if (view === 'visited' && !personal?.get(shop.id)?.visited) return false;
     if (group && quickCategory(shop) !== group) return false;
