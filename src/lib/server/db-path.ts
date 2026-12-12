@@ -4,7 +4,7 @@ import path from 'path';
 /** Live SQLite file for `next start`. Kept outside the rsync deploy tree. */
 export const PRODUCTION_DB_PATH = path.join(os.homedir(), 'xiaozhong-data', 'xiaozhong.db');
 
-function configuredDbPath(env: NodeJS.ProcessEnv): string | undefined {
+function configuredDbPath(env: Partial<NodeJS.ProcessEnv>): string | undefined {
   const value = env['XIAOZHONG_DB_PATH'];
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
@@ -17,7 +17,7 @@ function configuredDbPath(env: NodeJS.ProcessEnv): string | undefined {
  */
 export function resolveDbPath(
   argv: readonly string[] = process.argv,
-  env: NodeJS.ProcessEnv = process.env,
+  env: Partial<NodeJS.ProcessEnv> = process.env,
   cwd: string = process.cwd(),
 ): string {
   if (!argv.includes('start')) return path.join(cwd, 'data', 'xiaozhong.db');

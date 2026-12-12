@@ -1,7 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { addReview, updateReview } from '@/lib/db';
+import { useState } from 'react';
+import { isExample } from '@/lib/guide';
+import { getSavedSyncIdentity } from '@/lib/sync/auth';
+import { saveExampleReview, savePersonal } from '@/lib/personal';
+import { addReview, db, updateReview } from '@/lib/db';
 import type { MergedReview } from '@/lib/types';
 import Input from '@/components/ui/Input';
 import Textarea from '@/components/ui/Textarea';
@@ -25,25 +28,14 @@ interface FormErrors {
 export default function ReviewForm({ shopId, review, onSubmit, onCancel }: ReviewFormProps) {
   const isEditing = !!review;
 
-  const [rating, setRating] = useState(5);
-  const [content, setContent] = useState('');
-  const [author, setAuthor] = useState('');
-  const [avgPrice, setAvgPrice] = useState('');
-  const [visitDate, setVisitDate] = useState('');
-  const [tagsInput, setTagsInput] = useState('');
+  const [rating, setRating] = useState(review?.rating ?? 5);
+  const [content, setContent] = useState(review?.content ?? '');
+  const [author, setAuthor] = useState(() => review?.author ?? getSavedSyncIdentity().authorName);
+  const [avgPrice, setAvgPrice] = useState(review?.avgPrice?.toString() ?? '');
+  const [visitDate, setVisitDate] = useState(review?.visitDate ?? '');
+  const [tagsInput, setTagsInput] = useState(review?.tags?.join(', ') ?? '');
   const [errors, setErrors] = useState<FormErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (review) {
-      setRating(review.rating);
-      setContent(review.content ?? '');
-      setAuthor(review.author ?? '');
-      setAvgPrice(review.avgPrice?.toString() ?? '');
-      setVisitDate(review.visitDate ?? '');
-      setTagsInput(review.tags?.join(', ') ?? '');
-    }
-  }, [review]);
 
   function validate(): FormErrors {
     const newErrors: FormErrors = {};
@@ -65,24 +57,34 @@ export default function ReviewForm({ shopId, review, onSubmit, onCancel }: Revie
     setIsSubmitting(true);
 
     try {
-      const tags = tagsInput.split(/[,，]/).map((t) => t.trim()).filter((t) => t.length > 0);
+      const tags = tagsInput
+        .split(/[,，]/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0);
       const reviewData = {
         shopId,
         rating,
         content: content.trim(),
-        author: author.trim() || undefined,
+        author: author.trim() || '匿名',
         avgPrice: avgPrice ? Number(avgPrice) : null,
         visitDate: visitDate || null,
         tags: tags.length > 0 ? tags : [],
-        updatedAt: new Date().toISOString(),
       };
 
-      if (isEditing && review) {
-        await updateReview(review.id, reviewData);
-      } else {
-        await addReview({ ...reviewData, createdAt: new Date().toISOString() } as any);
-      }
-
+      await db.transaction(
+        'rw',
+        [db.reviewChanges, db.localReviews, db.exampleReviews, db.personal],
+        async () => {
+          if (isExample(shopId)) {
+            await saveExampleReview(reviewData, review);
+          } else if (review) {
+            await updateReview(review.id, reviewData);
+          } else {
+            await addReview(reviewData);
+          }
+          if (!review) await savePersonal(shopId, { visited: new Date().toISOString() });
+        },
+      );
       onSubmit?.();
     } catch (err) {
       setErrors({ general: `保存失败: ${err instanceof Error ? err.message : '未知错误'}` });
@@ -92,7 +94,7 @@ export default function ReviewForm({ shopId, review, onSubmit, onCancel }: Revie
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3">
+    <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
       {errors.general && <Toast variant="error">✕ {errors.general}</Toast>}
 
       <div>
@@ -100,11 +102,12 @@ export default function ReviewForm({ shopId, review, onSubmit, onCancel }: Revie
           评分 <span className="text-red-500">*</span>
         </label>
         <div className="flex items-center gap-2">
-          <StarRating rating={rating} size="md" />
+          <StarRating rating={rating} size="md" onChange={setRating} />
           <span className="text-lg font-semibold text-foreground tabular-nums">{rating.toFixed(1)}</span>
         </div>
         <input
           type="range"
+          aria-label="评分"
           min="0"
           max="5"
           step="0.1"
@@ -121,19 +124,53 @@ export default function ReviewForm({ shopId, review, onSubmit, onCancel }: Revie
         value={content}
         onChange={(e) => setContent(e.target.value)}
         placeholder="分享你的体验..."
-        rows={3}
+        rows={4}
+        maxLength={2000}
         error={errors.content}
       />
 
-      <Input id="review-author" label="作者" value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="你的名字" />
+      <Input
+        id="review-author"
+        maxLength={40}
+        label="作者"
+        value={author}
+        onChange={(e) => setAuthor(e.target.value)}
+        placeholder="你的名字"
+      />
 
       <div className="grid grid-cols-2 gap-3">
-        <Input id="review-price" label="人均消费 (¥)" type="number" step="any" value={avgPrice} onChange={(e) => setAvgPrice(e.target.value)} placeholder="如：80" />
-        <Input id="review-date" label="到访日期" type="date" value={visitDate} onChange={(e) => setVisitDate(e.target.value)} />
+        <Input
+          id="review-price"
+          label="人均消费 (¥)"
+          type="number"
+          min={0}
+          max={1000000}
+          step="any"
+          value={avgPrice}
+          onChange={(e) => setAvgPrice(e.target.value)}
+          placeholder="如：80"
+        />
+        <Input
+          id="review-date"
+          label="到访日期"
+          type="date"
+          value={visitDate}
+          onChange={(e) => setVisitDate(e.target.value)}
+        />
       </div>
 
-      <Input id="review-tags" label="标签" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} placeholder="用逗号分隔，如：环境好, 值得推荐" />
+      <Input
+        id="review-tags"
+        label="标签"
+        value={tagsInput}
+        onChange={(e) => setTagsInput(e.target.value)}
+        placeholder="用逗号分隔，如：环境好, 值得推荐"
+      />
 
+      <p className="text-xs text-muted">
+        {isExample(shopId) ? '示例店铺的点评仅保存在本机。' : '点评会先保存为本机草稿，可在同步管理中提交。'}
+        {!review && '提交后自动标记为去过。'}
+      </p>
       <div className="flex gap-3 pt-1">
         <Button type="submit" disabled={isSubmitting} className="flex-1">
           {isSubmitting ? '保存中...' : isEditing ? '更新点评' : '提交点评'}

@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import ApprovalCard from '@/components/admin/ApprovalCard';
-import type { UserTokenRole } from '@/lib/types';
+import { useMounted } from '@/lib/use-mounted';
+import type { UserTokenRole, ChangeLogItem } from '@/lib/types';
 import PageHeader from '@/components/ui/PageHeader';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
@@ -15,7 +16,10 @@ import { bearerAuthHeaders } from '@/lib/sync/auth';
 
 interface PendingItem {
   syncId: string;
-  [key: string]: any;
+  changesPayload: string;
+  authorName: string;
+  submittedAt: string;
+  summary: string;
 }
 
 interface UserTokenRow {
@@ -40,7 +44,11 @@ interface FeedbackRow {
 }
 
 export default function AdminPage() {
-  const [token, setToken] = useState<string>('');
+  return useMounted() ? <AdminPanel /> : null;
+}
+
+function AdminPanel() {
+  const [token, setToken] = useState(() => localStorage.getItem('admin_token') ?? '');
   const [tokenInput, setTokenInput] = useState<string>('');
   const [pendingList, setPendingList] = useState<PendingItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -61,14 +69,6 @@ export default function AdminPage() {
   const [loadingFeedbacks, setLoadingFeedbacks] = useState(false);
   const [deletingFeedback, setDeletingFeedback] = useState<number | null>(null);
 
-  // Load token from localStorage on mount
-  useEffect(() => {
-    const savedToken = localStorage.getItem('admin_token');
-    if (savedToken) {
-      setToken(savedToken);
-    }
-  }, []);
-
   // Fetch pending items
   const fetchPending = useCallback(async () => {
     if (!token) return;
@@ -82,8 +82,8 @@ export default function AdminPage() {
       }
       const data = await res.json();
       setPendingList(Array.isArray(data) ? data : data.pending || []);
-    } catch (err: any) {
-      setError(err.message || '请求失败');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '请求失败');
     } finally {
       setLoading(false);
     }
@@ -126,11 +126,13 @@ export default function AdminPage() {
 
   // Fetch on token change
   useEffect(() => {
-    if (token) {
+    if (!token) return;
+    const task = requestAnimationFrame(() => {
       fetchPending();
       fetchTokens();
       fetchFeedbacks();
-    }
+    });
+    return () => cancelAnimationFrame(task);
   }, [token, fetchPending, fetchTokens, fetchFeedbacks]);
 
   // Handle token submission
@@ -159,8 +161,8 @@ export default function AdminPage() {
       setRemark('');
       setNewTokenRole('normal');
       fetchTokens();
-    } catch (err: any) {
-      setInviteMsg({ type: 'error', text: err.message || '生成失败' });
+    } catch (err) {
+      setInviteMsg({ type: 'error', text: err instanceof Error ? err.message : '生成失败' });
     } finally {
       setIsGenerating(false);
     }
@@ -179,8 +181,8 @@ export default function AdminPage() {
       if (!res.ok) throw new Error(data.error || '更新失败');
       setInviteMsg({ type: 'success', text: `身份已更新为「${ROLE_LABELS[role]}」` });
       fetchTokens();
-    } catch (err: any) {
-      setInviteMsg({ type: 'error', text: err.message || '更新失败' });
+    } catch (err) {
+      setInviteMsg({ type: 'error', text: err instanceof Error ? err.message : '更新失败' });
     } finally {
       setUpdatingRoleToken(null);
     }
@@ -200,16 +202,17 @@ export default function AdminPage() {
       if (!res.ok) throw new Error(data.error || '删除失败');
       setInviteMsg({ type: 'success', text: 'Token 已删除' });
       fetchTokens();
-    } catch (err: any) {
-      setInviteMsg({ type: 'error', text: err.message || '删除失败' });
+    } catch (err) {
+      setInviteMsg({ type: 'error', text: err instanceof Error ? err.message : '删除失败' });
     } finally {
       setDeletingToken(null);
     }
   };
 
   // Copy to clipboard
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+  const copyToClipboard = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); }
+    catch { setInviteMsg({type:'error', text:'无法访问剪贴板，请手动复制'}); return; }
     setInviteMsg({ type: 'success', text: '已复制到剪贴板' });
   };
 
@@ -223,21 +226,23 @@ export default function AdminPage() {
   // Show token input if not set
   if (!token) {
     return (
-      <div className="max-w-7xl mx-auto w-full p-4 md:p-6 min-h-full lg:h-full flex flex-col gap-5">
-        <PageHeader title="管理审批台" description="请输入管理员令牌以继续" />
+      <div className="max-w-lg mx-auto w-full p-4 md:p-6 flex flex-col gap-5">
+        <PageHeader title="管理审批台" description="仅限管理员访问" />
         <div className="flex-1 flex items-center justify-center">
           <div className="w-full max-w-md">
             <Card padding="lg">
+              <h2 className="text-xl font-bold mb-2">管理员验证</h2>
+              <p className="text-sm text-muted mb-5">进入后台审核店铺和点评、管理邀请和处理用户反馈。</p>
               <form onSubmit={handleTokenSubmit} className="space-y-4">
                 <Input
                   id="admin-token"
-                  label="Admin Token"
+                  label="管理员令牌"
                   type="password"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
                   placeholder="请输入管理员令牌"
                 />
-                <Button type="submit" className="w-full">确认</Button>
+                <Button type="submit" className="w-full" disabled={!tokenInput.trim()}>进入后台</Button>
               </form>
             </Card>
           </div>
@@ -387,10 +392,10 @@ export default function AdminPage() {
             ) : (
               <div className="space-y-4">
                 {pendingList.map((item) => {
-                  let changes: any[] = [];
+                  let changes: ChangeLogItem[] = [];
                   try {
                     changes = JSON.parse(item.changesPayload || '[]');
-                  } catch (_e) {
+                  } catch {
                     changes = [];
                   }
                   return (
@@ -431,8 +436,8 @@ export default function AdminPage() {
         throw new Error(data.error || '审批操作失败');
       }
       fetchPending();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '请求失败');
     }
   }
 
@@ -449,8 +454,8 @@ export default function AdminPage() {
         throw new Error(data.error || '拒绝操作失败');
       }
       fetchPending();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '请求失败');
     }
   }
 
@@ -468,8 +473,8 @@ export default function AdminPage() {
       if (!res.ok) throw new Error(data.error || '删除失败');
       setInviteMsg({ type: 'success', text: '反馈已删除' });
       fetchFeedbacks();
-    } catch (err: any) {
-      setInviteMsg({ type: 'error', text: err.message || '删除失败' });
+    } catch (err) {
+      setInviteMsg({ type: 'error', text: err instanceof Error ? err.message : '删除失败' });
     } finally {
       setDeletingFeedback(null);
     }

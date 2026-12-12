@@ -1,810 +1,599 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
-import dynamic from 'next/dynamic';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react';
+import Link from 'next/link';
+import { ChevronLeft, Dices, LoaderCircle, X } from 'lucide-react';
+import NavHeader, { type City } from '@/components/layout/NavHeader';
+import MapView, { type MapHandle } from '@/components/map/MapView';
+import ShopDetail from '@/components/shop/ShopDetail';
+import ShopForm, { makeDraft, type ShopDraft } from '@/components/shop/ShopForm';
 import ShopList from '@/components/shop/ShopList';
-import ShopForm from '@/components/shop/ShopForm';
-import ReviewForm from '@/components/review/ReviewForm';
-import { useMergedShops, useMergedReviews, useAllChanges, deleteShop, deleteReview, getOriginalShop, getOriginalReview } from '@/lib/db';
-import type { MergedShop, MergedReview, ServerShop, ServerReview } from '@/lib/types';
-import { autoPullIfReady } from '@/lib/sync/pull';
-import { pushLocalChanges } from '@/lib/sync/push';
-import { getSavedSyncIdentity } from '@/lib/sync/auth';
-import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { Rating, ShopPhoto } from '@/components/shop/ShopCard';
 import Button from '@/components/ui/Button';
-import Badge from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
-import StarRating from '@/components/ui/StarRating';
 import Modal from '@/components/ui/Modal';
-import { cn } from '@/lib/cn';
+import { db, useAllChanges, useLiveQuery, useMergedShops } from '@/lib/db';
+import type { MergedReview, MergedShop } from '@/lib/types';
+import { savePersonal, usePersonal } from '@/lib/personal';
+import { isExample, withExampleReviews, type View } from '@/lib/guide';
+import { discover, defaultAnchor, initialQuery, type Query } from '@/lib/discovery';
 import {
   createAnchor,
+  extractCategories,
+  loadShopListPrefs,
   loadSortAnchor,
+  saveShopListPrefs,
   saveSortAnchor,
   type SortAnchor,
 } from '@/lib/shop-list-prefs';
+import { isLocated, type Camera, type Place } from '@/lib/map-data';
+import { getSavedSyncIdentity } from '@/lib/sync/auth';
+import { autoPullIfReady } from '@/lib/sync/pull';
+import { pushLocalChanges } from '@/lib/sync/push';
 
-const MapView = dynamic(() => import('@/components/map/MapView'), { ssr: false });
+function currentView(): View {
+  const view = new URLSearchParams(window.location.search).get('view');
+  return view === 'favorites' || view === 'visited' ? view : 'discover';
+}
+
+function currentShop() {
+  return new URLSearchParams(location.search).get('shop');
+}
+
+function listUrl(view: View, shop?: string) {
+  const params = new URLSearchParams();
+  if (view !== 'discover') params.set('view', view);
+  if (shop) params.set('shop', shop);
+  return params.size ? '/?' + params.toString() : '/';
+}
+
+function loadCity(): City {
+  try {
+    const saved = JSON.parse(localStorage.getItem('map_city') ?? '{}');
+    if (saved.mode === 'manual' && saved.city) return { name: saved.city, auto: false };
+  } catch {}
+  return { name: '上海', auto: true };
+}
+
+function initialExamples(empty: boolean) {
+  const flag = localStorage.getItem('guide_examples');
+  if (flag !== null) return flag === 'true';
+  return empty && !getSavedSyncIdentity().token;
+}
+
+interface Editor {
+  shop?: MergedShop;
+  draft: ShopDraft;
+}
+interface Props {
+  local: MergedShop[];
+  demoReviews: MergedReview[];
+}
 
 export default function HomePage() {
-  const [showShopForm, setShowShopForm] = useState(false);
-  const [editingShop, setEditingShop] = useState<MergedShop | undefined>(undefined);
-  const [selectedShopId, setSelectedShopId] = useState<string | null>(null);
-  const [showReviewForm, setShowReviewForm] = useState(false);
-  const [editingReview, setEditingReview] = useState<MergedReview | undefined>(undefined);
-  const [flyToShop, setFlyToShop] = useState<MergedShop | null>(null);
-  const [prefilledFormData, setPrefilledFormData] = useState<{
-    lng: number;
-    lat: number;
-    address: string;
-    name?: string;
-    category?: string;
-    phone?: string;
-    amapPoiId?: string;
-  } | null>(null);
-  const [showOriginalShop, setShowOriginalShop] = useState(false);
-  const [originalShopData, setOriginalShopData] = useState<ServerShop | null>(null);
-  const [reviewOriginalIds, setReviewOriginalIds] = useState<Set<string>>(new Set());
-  const [originalReviewData, setOriginalReviewData] = useState<Map<string, ServerReview>>(new Map());
-  const [repickMode, setRepickMode] = useState(false);
-  const [repickEditingShop, setRepickEditingShop] = useState<MergedShop | null>(null);
-  const [confirmState, setConfirmState] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
-  const [isPulling, setIsPulling] = useState(false);
-  const [isPushing, setIsPushing] = useState(false);
-  const [pullMessage, setPullMessage] = useState<string | null>(null);
-  const [sortAnchor, setSortAnchorState] = useState<SortAnchor | null>(null);
+  const local = useMergedShops();
+  const examples = useLiveQuery(() => db.exampleReviews.toArray(), []);
+  if (!local || !examples)
+    return (
+      <div className="flex items-center justify-center h-full bg-white">
+        <LoaderCircle className="text-primary animate-spin" aria-label="正在打开店铺地图" />
+      </div>
+    );
+  return <Explore local={local} demoReviews={examples} />;
+}
 
-  // Resizable sidebar state
-  const [sidebarWidth, setSidebarWidth] = useState(420);
-  const [mapMobileHeight, setMapMobileHeight] = useState<number | null>(null);
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
-  const dragRef = useRef<{ startPos: number; startSize: number; pointerId: number; moved: boolean } | null>(null);
-  const [isDesktop, setIsDesktop] = useState(false);
-
-  const shops = useMergedShops();
-  const allChanges = useAllChanges();
-  const draftCount = allChanges?.filter((c) => c.status === 'draft').length ?? 0;
-  const selectedShop = useMemo(
-    () => (selectedShopId && shops ? shops.find((s) => s.id === selectedShopId) ?? null : null),
-    [selectedShopId, shops],
+function Explore({ local, demoReviews }: Props) {
+  const [view, setView] = useState(currentView);
+  const [showExamples, setExamples] = useState(() => initialExamples(!local.length));
+  const [query, setQuery] = useState<Query>(() => ({ ...initialQuery, ...loadShopListPrefs() }));
+  const [anchor, setAnchor] = useState(loadSortAnchor);
+  const [area, setArea] = useState<string[] | null>(null);
+  const [city, setCity] = useState(loadCity);
+  const examples = showExamples && city.name === '上海';
+  const [gps, setGps] = useState<SortAnchor | null>(null);
+  const [active, setActive] = useState(currentShop);
+  const previousCamera = useRef<Camera | null>(null);
+  const [hover, setHover] = useState<string>();
+  const [random, setRandom] = useState<MergedShop | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(() =>
+    new URLSearchParams(location.search).has('add') ? { draft: makeDraft() } : null,
   );
-  const shopReviews = useMergedReviews(selectedShopId ?? undefined);
+  const [picking, setPicking] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [width, setWidth] = useState<number>();
+  const [height, setHeight] = useState<number>();
+  const [busy, setBusy] = useState<'refresh' | 'push' | null>(null);
+  const [toast, setToast] = useState<{ message: string; identity?: boolean } | null>(null);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    mobile: boolean;
+    started: boolean;
+  } | null>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  const map = useRef<MapHandle>(null);
+  const personal = usePersonal();
+  const changes = useAllChanges();
+  const drafts = changes?.filter((c) => c.status === 'draft').length ?? 0;
+  const notify = useCallback((message: string, identity?: boolean) => setToast({ message, identity }), []);
+  const displayAnchor = anchor ?? gps ?? (examples ? defaultAnchor : null);
+  const shops = useMemo(
+    () => (examples ? local.concat(withExampleReviews(demoReviews)) : local),
+    [examples, local, demoReviews],
+  );
+  const categories = useMemo(() => extractCategories(shops), [shops]);
+  const selected = shops.find((shop) => shop.id === active);
+  const items = useMemo(
+    () => discover(shops, personal, view, query, displayAnchor, area),
+    [shops, personal, view, query, displayAnchor, area],
+  );
+  const visible = useMemo(() => {
+    const list = items.map((i) => i.shop);
+    if (selected && !list.some((s) => s.id === selected.id)) list.unshift(selected);
+    return list;
+  }, [items, selected]);
 
-  useEffect(() => {
-    setSortAnchorState(loadSortAnchor());
-  }, []);
-
-  useEffect(() => {
-    const mql = window.matchMedia('(min-width: 768px)');
-    setIsDesktop(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    mql.addEventListener('change', handler);
-    return () => mql.removeEventListener('change', handler);
-  }, []);
-
-  // Background auto-pull on mount — silently refreshes if identity is saved and throttle window has elapsed.
   useEffect(() => {
     autoPullIfReady();
-  }, []);
-
-  // Auto-dismiss pull toast after 3 seconds.
-  useEffect(() => {
-    if (!pullMessage) return;
-    const timer = setTimeout(() => setPullMessage(null), 3000);
-    return () => clearTimeout(timer);
-  }, [pullMessage]);
-
-  const handleRefresh = useCallback(async () => {
-    if (isPulling) return;
-    setIsPulling(true);
-    try {
-      const result = await autoPullIfReady();
-      if (result.status === 'success') {
-        setPullMessage(`已刷新 ${result.shopCount} 店 ${result.reviewCount} 点评`);
-      } else if (result.status === 'skipped') {
-        setPullMessage(result.reason === 'no-identity' ? '未设置同步身份' : '刚刚同步过，请稍后再试');
-      } else {
-        setPullMessage(`同步失败：${result.error}`);
+    if (location.search.includes('add=')) history.replaceState(null, '', '/');
+    const onPop = () => {
+      setView(currentView());
+      setActive(currentShop());
+      if (!currentShop() && previousCamera.current) {
+        map.current?.fly(previousCamera.current, previousCamera.current.zoom);
+        previousCamera.current = null;
       }
-    } finally {
-      setIsPulling(false);
-    }
-  }, [isPulling]);
+      setRandom(null);
+      setExpanded(false);
+      setPicking(false);
+      setEditor(null);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  // Links may resolve after a background pull. Recenter once when their location becomes available.
+  const selectedLng = selected?.lng,
+    selectedLat = selected?.lat;
+  useEffect(() => {
+    if (selectedLng != null && selectedLat != null) map.current?.fly({ lng: selectedLng, lat: selectedLat });
+  }, [active, selectedLng, selectedLat]);
+  useEffect(() => {
+    localStorage.setItem('guide_examples', String(showExamples));
+  }, [showExamples]);
+  const { sort, filters, price, score, group } = query;
+  useEffect(() => {
+    saveShopListPrefs({ sort, filters, price, score, group });
+  }, [sort, filters, price, score, group]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
-  const handleQuickPush = useCallback(async () => {
-    if (isPushing || draftCount === 0) return;
-    const { token, authorName } = getSavedSyncIdentity();
-    if (!token) {
-      setPullMessage('未设置同步身份');
+  function reset() {
+    setQuery({ ...initialQuery, sort: query.sort });
+    setArea(null);
+  }
+
+  function showList(next: View = view) {
+    if (next !== view) history.pushState(null, '', listUrl(next));
+    else if (currentShop()) history.replaceState(null, '', listUrl(next));
+    previousCamera.current = null;
+    setView(next);
+    setActive(null);
+  }
+
+  function switchView(next: View) {
+    showList(next);
+    setHover(undefined);
+    setExpanded(false);
+    setPicking(false);
+    setEditor(null);
+    reset();
+    const matches = discover(shops, personal, next, initialQuery, null, null).map((i) => i.shop);
+    if (examples && next === 'discover') map.current?.reset();
+    else if (matches.some(isLocated)) map.current?.fit(matches);
+  }
+
+  function toggleExamples() {
+    setExamples(!examples);
+    showList();
+    reset();
+    if (!examples) {
+      map.current?.reset();
+      changeCity('上海');
+    } else if (local.some(isLocated)) map.current?.fit(local);
+    notify(examples ? '示例店铺已隐藏' : '已显示上海示例店铺');
+  }
+
+  function changeCity(name?: string, center?: [number, number]) {
+    setCity({ name: name || city.name, auto: !name });
+    localStorage.setItem('map_city', JSON.stringify({ mode: name ? 'manual' : 'auto', city: name ?? '' }));
+    if (!center) return;
+    showList();
+    reset();
+    if (name === '上海') map.current?.reset();
+    else map.current?.fly({ lng: center[0], lat: center[1] }, 13);
+    if (name !== '上海' && examples) notify('已离开上海，示例店铺已隐藏');
+    if (anchor) {
+      setAnchor(null);
+      saveSortAnchor(null);
+    }
+  }
+  const setCityName = useCallback(
+    (name: string) => setCity((prev) => (prev.auto && name !== prev.name ? { name, auto: true } : prev)),
+    [],
+  );
+
+  function select(shop: MergedShop) {
+    setRandom(null);
+    setHover(undefined);
+    if (!active) {
+      previousCamera.current = map.current?.center() ?? null;
+      history.pushState({ fromList: true }, '', listUrl(view, shop.id));
+    } else {
+      history.replaceState({ fromList: !!history.state?.fromList }, '', listUrl(view, shop.id));
+    }
+    setActive(shop.id);
+    setExpanded(false);
+  }
+  function back() {
+    setHover(undefined);
+    if (history.state?.fromList && previousCamera.current) {
+      history.back();
       return;
     }
-    setIsPushing(true);
+    showList();
+    if (examples && view === 'discover' && !area && items.some((item) => isExample(item.shop.id)))
+      map.current?.reset();
+    else if (items.some((item) => isLocated(item.shop))) map.current?.fit(items.map((item) => item.shop));
+  }
+  function draw() {
+    const choices = visible.length > 1 ? visible.filter((s) => s.id !== random?.id) : visible;
+    if (choices.length) setRandom(choices[Math.floor(Math.random() * choices.length)]);
+  }
+  async function mark(shop: MergedShop, key: 'favorite' | 'visited') {
+    const existed = !!personal?.get(shop.id)?.[key];
     try {
-      const result = await pushLocalChanges(token, authorName);
-      if (!('count' in result)) {
-        setPullMessage('没有需要同步的变更');
-        return;
-      }
-      setPullMessage(`已推送 ${result.count} 条变更`);
-      if (result.autoApproved) {
-        await autoPullIfReady(true);
+      await savePersonal(shop.id, { [key]: existed ? undefined : new Date().toISOString() });
+      notify(
+        key === 'favorite'
+          ? existed
+            ? '已取消收藏'
+            : '已加入我的收藏'
+          : existed
+            ? '已移除到访记录'
+            : '已加入探店足迹',
+      );
+    } catch {
+      notify('未能保存，请检查浏览器存储空间');
+    }
+  }
+  function changeAnchor(next: SortAnchor | null) {
+    setAnchor(next);
+    saveSortAnchor(next);
+    setQuery((q) => ({ ...q, sort: next ? 'distance' : 'updated' }));
+    notify(next ? '已按距离「' + next.label + '」由近到远排列' : '已清除距离起点');
+  }
+  function changeQuery(next: Query) {
+    if (next.sort === 'distance' && !anchor && !gps && map.current) {
+      const center = map.current.center();
+      changeAnchor(createAnchor('map_center', center.lng, center.lat, '地图中心'));
+    }
+    setQuery(next);
+    if (
+      view === 'discover' &&
+      !area &&
+      (query.text !== next.text ||
+        query.group !== next.group ||
+        query.filters.category !== next.filters.category)
+    ) {
+      const found = discover(shops, personal, view, next, displayAnchor, null).map((item) => item.shop);
+      if (found.some(isLocated) && (!examples || found.every((shop) => !isExample(shop.id))))
+        map.current?.fit(found);
+      else if (examples && found.length) map.current?.reset();
+    }
+  }
+
+  async function sync(action: 'refresh' | 'push') {
+    if (busy) return;
+    const { token, authorName } = getSavedSyncIdentity();
+    if (!token) {
+      notify('未设置同步身份', true);
+      return;
+    }
+    setBusy(action);
+    try {
+      if (action === 'refresh') {
+        const result = await autoPullIfReady(true);
+        if (result.status === 'success')
+          notify('已刷新 ' + result.shopCount + ' 家店铺、' + result.reviewCount + ' 条点评');
+        if (result.status === 'error') notify('同步失败，' + result.error);
+      } else {
+        const result = await pushLocalChanges(token, authorName);
+        notify(
+          result.refreshFailed
+            ? '推送成功，请重新刷新云端数据'
+            : result.count
+              ? '已推送 ' + result.count + ' 条变更'
+              : '没有待推送的变更',
+        );
       }
     } catch (err) {
-      setPullMessage(`推送失败: ${err instanceof Error ? err.message : '未知错误'}`);
+      notify(err instanceof Error ? err.message : '同步失败，请重试');
     } finally {
-      setIsPushing(false);
+      setBusy(null);
     }
-  }, [isPushing, draftCount]);
+  }
 
-  const SIDEBAR_MIN = 280;
-  const SIDEBAR_MAX = 600;
-
-  const handleDesktopPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (panelCollapsed) return;
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { startPos: e.clientX, startSize: sidebarWidth, pointerId: e.pointerId, moved: false };
-  }, [panelCollapsed, sidebarWidth]);
-
-  const handleDesktopPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
-    const dx = Math.abs(e.clientX - dragRef.current.startPos);
-    if (dx > 5) {
-      dragRef.current.moved = true;
-      setIsDragging(true);
-      const delta = dragRef.current.startPos - e.clientX;
-      setSidebarWidth(Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, dragRef.current.startSize + delta)));
+  function pick(place: Place) {
+    if (editor && picking) {
+      const fields = editor.draft;
+      setEditor({
+        ...editor,
+        draft: {
+          ...fields,
+          lng: place.lng.toFixed(6),
+          lat: place.lat.toFixed(6),
+          address: place.address || fields.address,
+          amapPoiId: place.amapPoiId ?? '',
+        },
+      });
+      setPicking(false);
+      setExpanded(false);
+    } else setEditor({ draft: makeDraft(place) });
+  }
+  function saved(fields: ShopDraft) {
+    setEditor(null);
+    setExpanded(false);
+    if (!editor?.shop) {
+      showList('discover');
+      setArea(null);
+      setQuery({ ...initialQuery });
     }
-  }, []);
-
-  const handleMobilePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (isDesktop || panelCollapsed) return;
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const startSize = mapMobileHeight ?? window.innerHeight * 0.4;
-    dragRef.current = { startPos: e.clientY, startSize, pointerId: e.pointerId, moved: false };
-  }, [isDesktop, panelCollapsed, mapMobileHeight]);
-
-  const handleMobilePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
-    const dy = Math.abs(e.clientY - dragRef.current.startPos);
-    if (dy > 5) {
-      dragRef.current.moved = true;
-      setIsDragging(true);
-      const delta = e.clientY - dragRef.current.startPos;
-      setMapMobileHeight(Math.max(80, Math.min(window.innerHeight * 0.8, dragRef.current.startSize + delta)));
-    }
-  }, []);
-
-  const handlePointerUp = useCallback(() => {
-    dragRef.current = null;
-    setIsDragging(false);
-  }, []);
-
-  // Load original shop data when toggled
-  useEffect(() => {
-    if (selectedShop && showOriginalShop && (selectedShop._syncBadge === 'draft' || selectedShop._syncBadge === 'pending')) {
-      getOriginalShop(selectedShop.id).then(setOriginalShopData);
-    } else {
-      setOriginalShopData(null);
-    }
-  }, [selectedShop, showOriginalShop]);
-
-  // Reset toggle when shop changes
-  useEffect(() => {
-    setShowOriginalShop(false);
-    setReviewOriginalIds(new Set());
-    setOriginalReviewData(new Map());
-  }, [selectedShopId]);
-
-  const handleShopSaved = useCallback(() => {
-    setShowShopForm(false);
-    setEditingShop(undefined);
-    setPrefilledFormData(null);
-    setRepickMode(false);
-    setRepickEditingShop(null);
-  }, []);
-
-  const handleShopClick = useCallback((shop: MergedShop) => {
-    setSelectedShopId(shop.id);
-    setEditingReview(undefined);
-    setShowReviewForm(false);
-    setFlyToShop(shop);
-    setPanelCollapsed(false);
-  }, []);
-
-  const handleAddReview = useCallback(() => {
-    setEditingReview(undefined);
-    setShowReviewForm(true);
-  }, []);
-
-  const handleEditReview = useCallback((review: MergedReview) => {
-    setEditingReview(review);
-    setShowReviewForm(true);
-  }, []);
-
-  const handleReviewSaved = useCallback(() => {
-    setShowReviewForm(false);
-    setEditingReview(undefined);
-  }, []);
-
-  const handleMapActionAddShop = useCallback((data: {
-    lng: number; lat: number; address: string;
-    name?: string; category?: string; phone?: string; amapPoiId?: string;
-  }) => {
-    if (repickMode && repickEditingShop) {
-      // Re-pick flow: reopen form with updated coords
-      setPrefilledFormData(data);
-      setEditingShop(repickEditingShop);
-      setRepickMode(false);
-      setRepickEditingShop(null);
-      setShowShopForm(true);
-    } else {
-      // Normal flow: create new shop
-      setPrefilledFormData(data);
-      setEditingShop(undefined);
-      setShowShopForm(true);
-    }
-  }, [repickMode, repickEditingShop]);
-
-  const handleRepickLocation = useCallback(() => {
-    if (!editingShop) return;
-    setRepickEditingShop(editingShop);
-    setShowShopForm(false);
-    setRepickMode(true);
-    if (typeof editingShop.lng === 'number' && typeof editingShop.lat === 'number') {
-      setFlyToShop(editingShop);
-    }
-  }, [editingShop]);
-
-  const handleCancelRepick = useCallback(() => {
-    if (repickEditingShop) {
-      setEditingShop(repickEditingShop);
-      setShowShopForm(true);
-    }
-    setRepickMode(false);
-    setRepickEditingShop(null);
-  }, [repickEditingShop]);
-
-  const handleOpenShopForm = useCallback(() => {
-    setEditingShop(undefined);
-    setPrefilledFormData(null);
-    setShowShopForm(true);
-  }, []);
-
-  const handleOpenEditShop = useCallback((shop: MergedShop) => {
-    setEditingShop(shop);
-    setPrefilledFormData(null);
-    setShowShopForm(true);
-  }, []);
-
-  const handleDeleteShop = useCallback(async (shop: MergedShop) => {
-    setConfirmState({
-      title: '删除店铺',
-      message: `确定要删除「${shop.name}」吗？删除后无法恢复。`,
-      onConfirm: async () => {
-        setConfirmState(null);
-        await deleteShop(shop.id);
-        setSelectedShopId(null);
-        setShowReviewForm(false);
-      },
-    });
-  }, []);
-
-  const handleDeleteReview = useCallback(async (review: MergedReview) => {
-    setConfirmState({
-      title: '删除点评',
-      message: '确定要删除这条点评吗？删除后无法恢复。',
-      onConfirm: async () => {
-        setConfirmState(null);
-        await deleteReview(review.id);
-      },
-    });
-  }, []);
-
-  const toggleReviewOriginal = useCallback(async (review: MergedReview) => {
-    setReviewOriginalIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(review.id)) {
-        next.delete(review.id);
-      } else {
-        next.add(review.id);
-        getOriginalReview(review.id).then((data) => {
-          if (data) {
-            setOriginalReviewData((prev) => {
-              const next = new Map(prev);
-              next.set(review.id, data);
-              return next;
-            });
-          }
-        });
-      }
-      return next;
-    });
-  }, []);
-
-  const renderStars = (rating: number) => <StarRating rating={rating} />;
-
-  const handleSortAnchorChange = useCallback((anchor: SortAnchor | null) => {
-    setSortAnchorState(anchor);
-    saveSortAnchor(anchor);
-  }, []);
-
-  const handleSetSelectedShopAsAnchor = useCallback(() => {
-    if (!selectedShop || typeof selectedShop.lng !== 'number' || typeof selectedShop.lat !== 'number') return;
-    handleSortAnchorChange(createAnchor('shop', selectedShop.lng, selectedShop.lat, selectedShop.name, selectedShop.id));
-  }, [selectedShop, handleSortAnchorChange]);
+    if (fields.lng && fields.lat) map.current?.fly({ lng: +fields.lng, lat: +fields.lat });
+    notify(editor?.shop ? '店铺信息已更新' : '店铺已添加，保存在本机草稿');
+  }
+  function startResize(event: PointerEvent<HTMLDivElement>) {
+    const panel = event.currentTarget.parentElement!;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = {
+      x: event.clientX,
+      y: event.clientY,
+      width: panel.clientWidth,
+      height: panel.nextElementSibling!.clientHeight,
+      mobile: getComputedStyle(shell.current!).flexDirection === 'column-reverse',
+      started: false,
+    };
+  }
+  function resize(event: PointerEvent<HTMLDivElement>) {
+    const d = drag.current;
+    if (!d) return;
+    const dx = event.clientX - d.x,
+      dy = event.clientY - d.y;
+    if (!d.started && Math.abs(d.mobile ? dy : dx) < 5) return;
+    d.started = true;
+    if (d.mobile) setHeight(Math.min(shell.current!.clientHeight - 235, Math.max(100, d.height + dy)));
+    else setWidth(Math.min(640, window.innerWidth - 330, Math.max(350, d.width + dx)));
+  }
+  const style = {
+    '--panel-size': width ? 'min(' + width + 'px, 60vw)' : undefined,
+    '--map-height': height ? 'clamp(100px,' + height + 'px,100% - 225px)' : undefined,
+  } as CSSProperties;
 
   return (
-    <div className="flex flex-col md:flex-row flex-1 min-h-0 h-full relative">
-      {/* Map */}
-      <div
-        className="relative overflow-hidden"
-        style={isDesktop
-          ? { flex: '1 1 0%', minWidth: 0, height: '100%' }
-          : { height: panelCollapsed ? '100%' : (mapMobileHeight ?? '40vh'), flex: 'none', width: '100%' }
-        }
-      >
-        <MapView
-          shops={shops ?? []}
-          onMapActionAddShop={handleMapActionAddShop}
-          flyToShop={flyToShop}
-          selectedShopId={selectedShopId}
-          repickMode={repickMode}
-          repickShopName={repickEditingShop?.name}
-          onCancelRepick={handleCancelRepick}
-          onShopSelect={(shop) => handleShopClick(shop)}
-          onEditShop={(shop) => handleOpenEditShop(shop)}
-          sortAnchor={sortAnchor}
-          onSortAnchorChange={handleSortAnchorChange}
-        />
-      </div>
-
-      {/* Desktop resize handle with collapse toggle */}
-      <div
-        className="hidden md:flex relative w-1.5 bg-border/80 hover:bg-primary/60 active:bg-primary cursor-col-resize touch-none shrink-0"
-        onPointerDown={handleDesktopPointerDown}
-        onPointerMove={handleDesktopPointerMove}
-        onPointerUp={handlePointerUp}
-      >
-        <button
-          onClick={(e) => { e.stopPropagation(); setPanelCollapsed(!panelCollapsed); }}
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-5 h-10 bg-surface border border-border rounded-[var(--radius-button)] shadow-[var(--shadow-card)] flex items-center justify-center hover:bg-primary-muted/50 hover:border-primary/30 transition-colors"
-          title={panelCollapsed ? '展开面板' : '折叠面板'}
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d={panelCollapsed ? 'M15 19l-7-7 7-7' : 'M9 5l7 7-7 7'} />
-          </svg>
-        </button>
-      </div>
-
-      {/* Sidebar */}
-      <div
-        className={cn(
-          'relative',
-          isDesktop
-            ? 'overflow-hidden bg-surface shadow-[var(--shadow-card)]'
-            : !panelCollapsed && 'sheet-panel z-10',
-        )}
-        style={isDesktop
-          ? {
-              width: panelCollapsed ? 0 : sidebarWidth,
-              height: '100%',
-              flex: 'none',
-              transition: isDragging ? 'none' : 'width 200ms ease',
-            }
-          : {
-              flex: panelCollapsed ? 'none' : '1 1 0%',
-              height: panelCollapsed ? 0 : undefined,
-              minHeight: 0,
-              overflow: panelCollapsed ? 'hidden' : 'visible',
-              transition: isDragging ? 'none' : 'height 200ms ease',
-            }
-        }
-      >
-        {!isDesktop && !panelCollapsed && (
+    <>
+      <NavHeader
+        home={{
+          view,
+          onView: switchView,
+          city,
+          onCity: changeCity,
+          examples,
+          onExamples: toggleExamples,
+          onAdd: () => {
+            if (!picking) setEditor({ draft: makeDraft() });
+            setPicking(false);
+          },
+          drafts,
+          busy,
+          sync,
+        }}
+      />
+      <div ref={shell} className="explore-shell" style={style}>
+        <section className={'shop-panel' + (expanded ? ' folded' : '')} aria-label="店铺列表">
           <div
-            className="sheet-tongue md:hidden"
-            role="button"
-            aria-label="拖动调整地图高度"
-            onPointerDown={handleMobilePointerDown}
-            onPointerMove={handleMobilePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            className="panel-resizer"
+            onPointerDown={startResize}
+            onPointerMove={resize}
+            onPointerUp={() => {
+              if (!drag.current?.started) setExpanded(true);
+              drag.current = null;
+            }}
+            onPointerCancel={() => {
+              drag.current = null;
+            }}
           >
-            {/* Tongue shares the panel fill. Shoulders are cubic beziers that
-                leave and meet the panel edge on a horizontal tangent. */}
-            <svg viewBox="0 0 88 18" aria-hidden>
-              <path
-                fill="var(--color-surface)"
-                d="M0 16C20 16 10 3 30 3H58C78 3 68 16 88 16V18H0Z"
-              />
-            </svg>
-            <span
-              className="relative z-[1] pointer-events-none"
-              style={{ width: 16, height: 2, borderRadius: 999, background: 'rgba(0, 0, 0, 0.2)' }}
+            <button
+              aria-label="折叠列表"
+              title="拖动调整大小，点击折叠"
+              onClick={(e) => {
+                if (e.detail === 0) setExpanded(true);
+              }}
+            >
+              <ChevronLeft size={15} />
+            </button>
+          </div>
+          <div className="panel-content" style={{ display: selected ? 'none' : undefined }}>
+            {active && !selected && (
+              <div
+                role="status"
+                className="flex items-center gap-2 mx-4 my-2 px-3 py-2 rounded-xl bg-primary-muted text-sm"
+              >
+                <span className="flex-1">本机暂时没有这家店，可能需要先同步。</span>
+                <Link className="text-primary-hover" href="/sync">
+                  前往同步
+                </Link>
+                <button className="round-tool" aria-label="关闭提示" onClick={() => showList()}>
+                  <X size={16} />
+                </button>
+              </div>
+            )}
+            <ShopList
+              items={items}
+              categories={categories}
+              view={view}
+              area={!!area}
+              origin={displayAnchor?.label}
+              query={query}
+              onQuery={changeQuery}
+              onReset={reset}
+              onExplore={() => switchView('discover')}
+              onShopClick={select}
+              onFavorite={(s) => mark(s, 'favorite')}
+              onHover={setHover}
+              hoveredId={hover}
+              anchor={anchor}
+              clearAnchor={() => changeAnchor(null)}
+              onAdd={() => setEditor({ draft: makeDraft() })}
+              personal={personal}
             />
           </div>
-        )}
-        <div className={cn('h-full flex flex-col min-h-0 bg-surface', isDesktop ? 'border-l border-border' : 'overflow-hidden')}>
-          <div
-            className={cn(
-              'flex-shrink-0 bg-surface border-b border-border flex flex-col',
-              !isDesktop && 'cursor-row-resize touch-none',
-            )}
-            onPointerDown={handleMobilePointerDown}
-            onPointerMove={handleMobilePointerMove}
-            onPointerUp={handlePointerUp}
-          >
-            <div className="px-4 py-2.5 md:py-3 flex items-center justify-between gap-2">
-            {/* Hide title on mobile when a shop is selected so the action cluster has room. */}
-            <div className="flex items-center gap-1 min-w-0">
-              {(isDesktop || !selectedShop) && (
-                <h2 className="text-lg font-semibold text-foreground shrink-0">
-                  店铺列表
-                </h2>
-              )}
-              <button
-                onClick={handleRefresh}
-                disabled={isPulling}
-                className="p-2 text-muted hover:text-foreground hover:bg-primary-muted/50 rounded-[var(--radius-button)] transition-colors flex items-center justify-center disabled:opacity-50"
-                title="刷新"
-                aria-label="刷新"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className={`h-5 w-5 ${isPulling ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-              </button>
-              <button
-                onClick={handleQuickPush}
-                disabled={isPushing || draftCount === 0}
-                className="relative p-2 text-muted hover:text-foreground hover:bg-primary-muted/50 rounded-[var(--radius-button)] transition-colors flex items-center justify-center disabled:opacity-50"
-                title={draftCount === 0 ? '没有待推送的变更' : '快捷推送'}
-                aria-label="快捷推送"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className={`h-5 w-5 ${isPushing ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 21V9m0 0l-4 4m4-4l4 4M4 3h16" />
-                </svg>
-                {draftCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-primary text-white text-[10px] font-semibold flex items-center justify-center pointer-events-none">
-                    {draftCount > 99 ? '99+' : draftCount}
-                  </span>
-                )}
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {selectedShop ? (
-                <>
-                  <Button variant="ghost" size="sm" onClick={() => {
-                      setSelectedShopId(null);
-                      setFlyToShop(null);
-                      setShowReviewForm(false);
-                    }}>
-                    ← 返回列表
-                  </Button>
-                  <Button variant="secondary" size="sm" onClick={() => handleOpenEditShop(selectedShop)}>
-                    编辑店铺
-                  </Button>
-                  <Button variant="soft-danger" size="sm" onClick={() => handleDeleteShop(selectedShop)}>
-                    删除
-                  </Button>
-                </>
-              ) : (
-                isDesktop && (
-                  <button
-                    type="button"
-                    onClick={handleOpenShopForm}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-primary text-white text-sm font-medium rounded-[var(--radius-button)] hover:bg-primary-hover transition-colors"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                    </svg>
-                    新增店铺
-                  </button>
-                )
-              )}
-              {/* Mobile collapse chevron. closest('button') guard in handleMobilePointerDown lets taps reach onClick instead of starting a drag. */}
-              {!isDesktop && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); setPanelCollapsed(true); }}
-                  className="md:hidden p-2.5 -mr-2 text-muted hover:text-foreground hover:bg-primary-muted/50 rounded-[var(--radius-button)] transition-colors flex items-center justify-center"
-                  title="折叠列表"
-                  aria-label="折叠列表"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-              )}
-            </div>
-            </div>
-          </div>
-
-          {/* Scrollable content area */}
-          <div className="flex-1 overflow-y-auto">
-            {selectedShop ? (
-              <div className="p-4 space-y-4">
-                {/* Shop name (title) + rating summary */}
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h1 className="text-xl font-bold text-foreground break-words leading-snug flex-1 min-w-0">
-                      {selectedShop.name}
-                    </h1>
-                    {typeof selectedShop.lng === 'number' && typeof selectedShop.lat === 'number' && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleSetSelectedShopAsAnchor}
-                        className="shrink-0 text-xs"
-                        title="设为距离排序锚点"
-                      >
-                        设为锚点
-                      </Button>
-                    )}
-                  </div>
-                  {selectedShop.reviewCount > 0 && (
-                    <div className="mt-1 flex items-center gap-2 text-sm">
-                      {renderStars(selectedShop.avgRating ?? 0)}
-                      <span className="text-foreground font-medium tabular-nums">{selectedShop.avgRating?.toFixed(1)}</span>
-                      <span className="text-muted text-xs">({selectedShop.reviewCount}条)</span>
-                      {selectedShop.avgPrice != null && (
-                        <span className="text-muted text-xs">人均¥{Math.round(selectedShop.avgPrice)}</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Draft/Original Toggle */}
-                {(selectedShop._syncBadge === 'draft' || selectedShop._syncBadge === 'pending') && (
-                  <div className="flex items-center gap-2 p-2.5 bg-warning-muted border border-warning/20 rounded-[var(--radius-button)]">
-                    <Badge variant="warning">
-                      {selectedShop._syncBadge === 'draft' ? '有未提交的修改' : '修改同步中'}
-                    </Badge>
-                    {originalShopData ? (
-                      <div className="flex-1 flex justify-end">
-                        <button
-                          onClick={() => setShowOriginalShop(!showOriginalShop)}
-                          className="text-xs px-2.5 py-1 rounded-[var(--radius-button)] font-medium transition-colors bg-warning-muted text-warning hover:bg-warning/10"
-                        >
-                          {showOriginalShop ? '显示变更' : '显示原始'}
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-warning ml-auto">新创建</span>
-                    )}
-                  </div>
-                )}
-
-                {/* Shop Info */}
-                <Card padding="md" className="bg-background space-y-2">
-                  {(() => {
-                    const displayShop = showOriginalShop && originalShopData ? originalShopData : selectedShop;
-                    return (
-                      <>
-                        {displayShop.category && (
-                          <Badge variant="default">{displayShop.category}</Badge>
-                        )}
-                        {displayShop.address && (
-                          <p className="text-sm text-muted">{displayShop.address}</p>
-                        )}
-                        {displayShop.phone && (
-                          <p className="text-sm text-muted">{displayShop.phone}</p>
-                        )}
-                        {displayShop.businessHours && (
-                          <p className="text-sm text-muted">{displayShop.businessHours}</p>
-                        )}
-                        {displayShop.tags && displayShop.tags.length > 0 && (
-                          <div className="flex flex-wrap gap-1 pt-1">
-                            {displayShop.tags.map((tag, i) => (
-                              <Badge key={i} variant="muted">{tag}</Badge>
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </Card>
-
-                {/* Reviews Section */}
-                <div>
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      点评 ({shopReviews?.length ?? 0})
-                    </h3>
-                    <Button size="sm" onClick={handleAddReview}>
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                      </svg>
-                      写点评
-                    </Button>
-                  </div>
-
-                  {showReviewForm && (
-                    <Card padding="md" className="mb-4">
-                      <h4 className="text-sm font-medium text-foreground mb-3">
-                        {editingReview ? '编辑点评' : '新增点评'}
-                      </h4>
-                      <ReviewForm
-                        shopId={selectedShop.id}
-                        review={editingReview}
-                        onSubmit={handleReviewSaved}
-                        onCancel={() => { setShowReviewForm(false); setEditingReview(undefined); }}
-                      />
-                    </Card>
-                  )}
-
-                  {(!shopReviews || shopReviews.length === 0) ? (
-                    <div className="text-center py-8 text-muted">
-                      <p className="text-sm">还没有点评</p>
-                      <p className="text-xs mt-1">点击「写点评」分享你的体验</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {shopReviews.map((review) => {
-                        const isShowingOriginal = reviewOriginalIds.has(review.id);
-                        const originalReview = isShowingOriginal ? originalReviewData.get(review.id) : null;
-                        const displayReview = isShowingOriginal && originalReview ? originalReview : review;
-
-                        return (
-                          <Card key={review.id} padding="sm" className="hover:shadow-[var(--shadow-elevated)] transition-shadow">
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="text-sm flex items-center gap-1.5">
-                                {renderStars(displayReview.rating)}
-                                <span className="text-muted font-medium tabular-nums">{displayReview.rating.toFixed(1)}</span>
-                              </span>
-                              <div className="flex items-center gap-2">
-                                {displayReview.avgPrice != null && (
-                                  <span className="text-xs text-muted">¥{displayReview.avgPrice}/人</span>
-                                )}
-                                {(review._syncBadge === 'draft' || review._syncBadge === 'pending') && (
-                                  <button
-                                    onClick={() => toggleReviewOriginal(review)}
-                                    className="text-xs px-1.5 py-0.5 rounded-[var(--radius-button)] bg-warning-muted text-warning hover:bg-warning/10 transition-colors"
-                                  >
-                                    {isShowingOriginal ? '显示变更' : '显示原始'}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            {displayReview.author && (
-                              <p className="text-xs text-muted mb-1">{displayReview.author}</p>
-                            )}
-                            {displayReview.content && (
-                              <p className="text-sm text-foreground whitespace-pre-wrap">{displayReview.content}</p>
-                            )}
-                            {displayReview.tags && displayReview.tags.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-2">
-                                {displayReview.tags.map((tag, i) => (
-                                  <Badge key={i} variant="muted">{tag}</Badge>
-                                ))}
-                              </div>
-                            )}
-                            {displayReview.visitDate && (
-                              <p className="text-xs text-muted mt-2">到访: {displayReview.visitDate}</p>
-                            )}
-                            <div className="flex justify-end mt-2 gap-3">
-                              <button
-                                onClick={() => handleEditReview(review)}
-                                className="text-xs text-primary hover:text-primary-hover"
-                              >
-                                编辑
-                              </button>
-                              <button
-                                onClick={() => handleDeleteReview(review)}
-                                className="text-xs text-red-600 hover:text-red-700 px-2 py-1 rounded-[var(--radius-button)] border border-red-200 bg-red-50 hover:bg-red-100 transition-colors"
-                              >
-                                删除
-                              </button>
-                            </div>
-                          </Card>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <ShopList
-                onShopClick={handleShopClick}
-                selectedShopId={selectedShopId}
-                sortAnchor={sortAnchor}
+          {selected && (
+            <div className="panel-content">
+              <ShopDetail
+                key={selected.id}
+                shop={selected}
+                personal={personal?.get(selected.id)}
+                demoReviews={demoReviews}
+                onBack={back}
+                onMap={() => {
+                  if (isLocated(selected)) map.current?.fly(selected);
+                  setExpanded(true);
+                }}
+                onFavorite={() => mark(selected, 'favorite')}
+                onVisit={() => mark(selected, 'visited')}
+                onEdit={() =>
+                  setEditor({ shop: selected, draft: makeDraft(selected, personal?.get(selected.id)?.photo) })
+                }
+                onAnchor={changeAnchor}
+                notify={notify}
               />
-            )}
-          </div>
-        </div>
-
-        {/* Mobile FAB (inside sidebar, absolute positioned) */}
-        {!selectedShop && (
-          <button
-            onClick={handleOpenShopForm}
-            className="md:hidden absolute bottom-6 right-6 z-30 w-14 h-14 bg-primary text-white rounded-full shadow-[var(--shadow-elevated)] flex items-center justify-center hover:bg-primary-hover active:scale-95 transition-all"
-            aria-label="新增店铺"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-            </svg>
-          </button>
-        )}
-
-        {/* Pull feedback toast */}
-        {pullMessage && (
-          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 bg-foreground/90 text-background text-xs rounded-full shadow-[var(--shadow-elevated)] whitespace-nowrap pointer-events-none">
-            {pullMessage}
-          </div>
-        )}
+            </div>
+          )}
+        </section>
+        <section className="explore-map">
+          <MapView
+            ref={map}
+            allShops={shops}
+            shops={visible}
+            city={city}
+            onCityName={setCityName}
+            onLocate={(p) => setGps(createAnchor('location', p.lng, p.lat, '我的位置'))}
+            onSelect={select}
+            selectedId={active ?? undefined}
+            onHover={setHover}
+            hoveredId={hover}
+            onAdd={pick}
+            picking={picking}
+            onCancelPicking={() => {
+              setPicking(false);
+              setExpanded(false);
+            }}
+            anchor={anchor}
+            onAnchor={changeAnchor}
+            expanded={expanded}
+            onExpand={() => setExpanded(!expanded)}
+            area={!!area}
+            onArea={setArea}
+            notify={notify}
+            onRandom={draw}
+            exampleMode={examples}
+          />
+        </section>
       </div>
-
-      {/* Desktop expand button (when sidebar collapsed) */}
-      {panelCollapsed && isDesktop && (
-        <button
-          onClick={() => setPanelCollapsed(false)}
-          className="hidden md:flex absolute right-0 top-1/2 -translate-y-1/2 z-20 w-8 h-16 bg-surface border border-border rounded-l-[var(--radius-card)] shadow-[var(--shadow-elevated)] items-center justify-center hover:bg-primary-muted/40 transition-colors"
-          title="展开面板"
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-7 left-1/2 -translate-x-1/2 rounded-2xl bg-[#242624] text-white px-5 py-3 shadow-lg z-50 text-sm flex items-center gap-2 w-max max-w-[90vw]"
         >
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M11 19l-7-7 7-7M17 19l-7-7 7-7" />
-          </svg>
-        </button>
+          {toast.message}
+          {toast.identity && (
+            <Link href="/identity" className="text-orange-200">
+              去设置
+            </Link>
+          )}
+        </div>
       )}
-
-      {panelCollapsed && !isDesktop && (
-        <button
-          onClick={() => setPanelCollapsed(false)}
-          className="md:hidden absolute bottom-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 bg-surface border border-border rounded-full shadow-[var(--shadow-elevated)] items-center justify-center hover:bg-primary-muted/40 active:scale-95 transition-all text-sm text-muted font-medium flex gap-1.5"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
-          </svg>
-          展开列表
-        </button>
-      )}
-
-      {/* ShopForm modal */}
-      {showShopForm && (
+      {editor && !picking && (
         <Modal
-          open={showShopForm}
-          onClose={() => { setShowShopForm(false); setEditingShop(undefined); setPrefilledFormData(null); setRepickMode(false); setRepickEditingShop(null); }}
+          open
+          label={editor.shop ? '编辑店铺' : '新增店铺'}
           maxWidth="lg"
-          className="max-h-[90vh] overflow-y-auto"
+          onClose={() => setEditor(null)}
         >
-          <div className="flex items-center justify-between px-6 py-4 border-b border-border sticky top-0 bg-surface z-10">
-            <h3 className="text-lg font-semibold text-foreground">
-              {editingShop ? '编辑店铺' : '新增店铺'}
-            </h3>
+          <div className="sticky top-0 z-10 bg-white border-b border-border flex items-center justify-between gap-3 px-6 py-4">
+            <h2 className="text-xl font-bold">{editor.shop ? '编辑店铺' : '新增店铺'}</h2>
+            <button aria-label="关闭" className="round-tool" onClick={() => setEditor(null)}>
+              <X size={18} />
+            </button>
+          </div>
+          <ShopForm
+            {...editor}
+            city={city.name}
+            onCancel={() => setEditor(null)}
+            onSubmit={saved}
+            onRepickLocation={(draft) => {
+              setEditor({ ...editor, draft });
+              setPicking(true);
+              setExpanded(true);
+              if (draft.lng && draft.lat) map.current?.fly({ lng: +draft.lng, lat: +draft.lat });
+            }}
+          />
+        </Modal>
+      )}
+      {random && (
+        <Modal open label="随机探店" onClose={() => setRandom(null)}>
+          <div className="relative h-52 overflow-hidden">
+            <ShopPhoto shop={random} photo={personal?.get(random.id)?.photo} />
             <button
-              onClick={() => { setShowShopForm(false); setEditingShop(undefined); setPrefilledFormData(null); setRepickMode(false); setRepickEditingShop(null); }}
-              className="p-1 rounded-full hover:bg-primary-muted/50 transition-colors text-muted"
+              className="round-tool bg-white absolute top-3 right-3"
               aria-label="关闭"
+              onClick={() => setRandom(null)}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <X size={19} />
             </button>
           </div>
           <div className="p-6">
-            <ShopForm
-              shop={editingShop}
-              prefilledData={prefilledFormData}
-              onSubmit={handleShopSaved}
-              onCancel={() => { setShowShopForm(false); setEditingShop(undefined); setPrefilledFormData(null); setRepickMode(false); setRepickEditingShop(null); }}
-              onRepickLocation={editingShop ? handleRepickLocation : undefined}
-            />
+            <p className="flex items-center gap-2 text-sm font-semibold text-primary-hover">
+              <Dices size={19} />
+              今天就去这家
+            </p>
+            <h2 className="font-bold text-2xl my-3 break-words">{random.name}</h2>
+            <Rating shop={random} />
+            <p className="text-sm text-muted mt-3">{random.address}</p>
+            <div className="flex gap-3 mt-6">
+              {visible.length > 1 && (
+                <Button variant="secondary" onClick={draw}>
+                  换一家
+                </Button>
+              )}
+              <Button className="flex-1" onClick={() => select(random)}>
+                查看详情
+              </Button>
+            </div>
           </div>
         </Modal>
       )}
-
-      <ConfirmDialog
-        open={!!confirmState}
-        title={confirmState?.title ?? ''}
-        message={confirmState?.message ?? ''}
-        confirmText="删除"
-        variant="danger"
-        onConfirm={confirmState?.onConfirm ?? (() => {})}
-        onCancel={() => setConfirmState(null)}
-      />
-    </div>
+    </>
   );
 }

@@ -34,26 +34,26 @@ export default function FeedbackPage() {
       setNickname('');
       setContact('');
       setContent('');
-    } catch (err: any) {
-      setMsg({ type: 'error', text: err.message || '提交失败，请稍后重试' });
+    } catch (err) {
+      setMsg({ type: 'error', text: err instanceof Error ? err.message : '提交失败，请稍后重试' });
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="max-w-7xl mx-auto w-full p-4 md:p-6 min-h-full lg:h-full flex flex-col gap-5">
-      <PageHeader title="意见箱" description="欢迎提出您的建议和意见" />
+    <div className="max-w-2xl mx-auto w-full p-4 md:p-6 min-h-full lg:h-full flex flex-col gap-5">
+      <PageHeader title="意见箱" description="遇到了什么问题，或有什么探店时想用的功能？" />
 
-      <div className="flex-1 flex items-start justify-center pt-4 lg:pt-8">
-        <div className="w-full max-w-lg">
+      <div className="flex-1 flex items-start justify-center">
+        <div className="w-full">
           <Card padding="lg" className="space-y-5">
             {msg && <Toast variant={msg.type === 'success' ? 'success' : 'error'}>{msg.text}</Toast>}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="grid gap-5 sm:grid-cols-2">
               <Input
                 id="nickname"
-                label="昵称（可选）"
+                label="昵称（选填）" maxLength={40}
                 value={nickname}
                 onChange={(e) => setNickname(e.target.value)}
                 placeholder="您的称呼"
@@ -61,23 +61,25 @@ export default function FeedbackPage() {
 
               <Input
                 id="contact"
-                label="联系方式（可选）"
+                label="联系方式（选填）" maxLength={80}
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
                 placeholder="邮箱或其他联系方式"
               />
 
-              <Textarea
+              <div className="sm:col-span-2"><Textarea
                 id="content"
                 label="意见内容 *"
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 placeholder="请写下您的建议或意见..."
-                rows={5}
+                rows={6} maxLength={2000}
                 required
               />
 
-              <Button type="submit" disabled={submitting || !content.trim()} className="w-full">
+              <div className="text-muted text-right mt-1 text-xs">{content.length} / 2000</div>
+              </div>
+              <Button type="submit" className="sm:col-span-2" disabled={submitting || !content.trim()}>
                 {submitting ? '提交中...' : '提交反馈'}
               </Button>
             </form>

@@ -1,95 +1,155 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import './explore.css';
+@import './map.css';
 
-:root {
-  --color-bg: #faf8f5;
+@theme {
+  --color-background: #f7f7f5;
+  --color-foreground: #222321;
   --color-surface: #ffffff;
-  --color-primary: #c4653a;
-  --color-primary-hover: #a8542f;
-  --color-primary-muted: #f5ebe4;
-  --color-text: #2c2416;
-  --color-text-muted: #8b8178;
-  --color-border: #e8e2d9;
-  --color-success: #6b7b5e;
-  --color-success-muted: #eef2ea;
-  --color-warning: #c49a3a;
-  --color-warning-muted: #f5f0e4;
-  --radius-card: 12px;
-  --radius-button: 8px;
-  --radius-modal: 16px;
-  --shadow-card: 0 1px 3px rgba(44, 36, 22, 0.06), 0 4px 12px rgba(44, 36, 22, 0.04);
-  --shadow-elevated: 0 8px 24px rgba(44, 36, 22, 0.1);
+  --color-primary: #fa4e32;
+  --color-primary-hover: #df371c;
+  --color-primary-muted: #fff0eb;
+  --color-muted: #727572;
+  --color-border: #e8e8e6;
+  --color-success: #27775c;
+  --color-success-muted: #e6f6ef;
+  --color-warning: #a6660c;
+  --color-warning-muted: #fff6e3;
+  --font-sans:
+    'Inter', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC Variable', system-ui,
+    sans-serif;
 }
-
-@theme inline {
-  --color-background: var(--color-bg);
-  --color-foreground: var(--color-text);
-  --color-surface: var(--color-surface);
-  --color-primary: var(--color-primary);
-  --color-primary-hover: var(--color-primary-hover);
-  --color-primary-muted: var(--color-primary-muted);
-  --color-muted: var(--color-text-muted);
-  --color-border: var(--color-border);
-  --color-success: var(--color-success);
-  --color-success-muted: var(--color-success-muted);
-  --color-warning: var(--color-warning);
-  --color-warning-muted: var(--color-warning-muted);
-  --font-sans: var(--font-noto-sans);
+:root {
+  --radius-card: 16px;
+  --radius-button: 10px;
+  --radius-modal: 22px;
+  --shadow-card: 0 2px 4px #27231503, 0 6px 18px #27231504;
+  --shadow-elevated: 0 8px 35px #24251e14, 0 2px 8px #24251e09;
+  --shadow-control: 0 2px 8px #2127211c, 0 1px 2px #2127210a;
+  --header-height: 76px;
 }
-
 body {
-  background: var(--color-bg);
-  color: var(--color-text);
-  font-family: "PingFang SC", "Hiragino Sans GB", var(--font-noto-sans), "Microsoft YaHei", sans-serif;
+  height: 100vh;
+  height: 100dvh;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  overscroll-behavior: none;
 }
-
+button:not(:disabled),
+a,
+summary {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+button,
+a {
+  transition:
+    color 0.16s,
+    background-color 0.16s,
+    border-color 0.16s,
+    box-shadow 0.16s,
+    transform 0.16s;
+}
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #ff8467;
+  outline-offset: 2px;
+}
+svg.lucide {
+  flex-shrink: 0;
+}
 input[type='range'] {
   accent-color: var(--color-primary);
+  cursor: pointer;
 }
-
-/* Hide AMap branding that overlaps modals */
-.amap-logo,
-.amap-copyright {
-  display: none !important;
+::selection {
+  background: #ffd8ce;
+  color: #752b18;
 }
-
-/* Mobile list sheet: one silhouette, tongue included, no separate handle shadow. */
-.sheet-panel {
-  filter:
-    drop-shadow(0 1px 1px rgba(44, 36, 22, 0.05))
-    drop-shadow(0 6px 16px rgba(44, 36, 22, 0.06));
-}
-
-.sheet-tongue {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  z-index: 2;
-  width: 88px;
-  height: 18px;
-  transform: translate(-50%, calc(-100% + 2px));
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 5px;
-  touch-action: none;
-  cursor: row-resize;
-}
-
-.sheet-tongue svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-/* Hide scrollbar for horizontal chip rows while keeping scroll */
 .scrollbar-none {
-  -ms-overflow-style: none;
   scrollbar-width: none;
 }
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+}
+.round-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  width: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  color: #626560;
+}
+.round-tool:hover {
+  background: var(--color-background);
+  color: var(--color-foreground);
+}
+.float-panel {
+  background: #fff;
+  padding: 6px;
+  border: 1px solid #1820140b;
+  box-shadow: var(--shadow-elevated);
+  border-radius: 16px;
+  animation: appear 0.17s ease-out;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+}
+.menu-item:hover {
+  background: #f6f6f4;
+}
+.menu-item[aria-pressed='true'] {
+  background: var(--color-primary-muted);
+  color: var(--color-primary-hover);
+  font-weight: 600;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+dialog[open] {
+  animation: appear 0.2s ease-out;
+}
+dialog::backdrop {
+  background: #14191859;
+  backdrop-filter: blur(4px);
+}
+@media (max-width: 800px) {
+  :root {
+    --header-height: 60px;
+  }
+  input:not([type='range']),
+  textarea {
+    font-size: 16px !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

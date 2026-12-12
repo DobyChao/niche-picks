@@ -1,7 +1,7 @@
 /** Wrap AMap-style callbacks so hung network requests cannot leave UI spinning forever. */
-export function guardAmapCallback(
+export function guardAmapCallback<Args extends unknown[]>(
   timeoutMs: number,
-  callback: (...args: any[]) => void,
+  callback: (...args: Args) => void,
   onTimeout?: () => void,
 ) {
   let settled = false;
@@ -11,7 +11,7 @@ export function guardAmapCallback(
       onTimeout?.();
     }
   }, timeoutMs);
-  return (...args: any[]) => {
+  return (...args: Args) => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);

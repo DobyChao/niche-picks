@@ -1,185 +1,107 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
-import CityPicker from './CityPicker';
-import Badge from '@/components/ui/Badge';
-
-export interface PoiResult {
-  name: string;
-  address: string;
-  lng: number;
-  lat: number;
-  category?: string;
-  phone?: string;
-  amapPoiId?: string;
-  distance?: number;
-  isLocalShop?: boolean;
-  shopId?: string;
-}
-
-interface MapSearchBoxProps {
-  visible: boolean;
-  onSearch: (keyword: string, callback: (results: PoiResult[]) => void) => void;
-  onPoiSelect: (poi: PoiResult) => void;
-  onClose: () => void;
-  currentCity: string;
-  isAutoCity: boolean;
-  showCityPicker: boolean;
-  onToggleCityPicker: () => void;
-  onCitySelect: (city: string, center: [number, number]) => void;
-  onAutoMode: () => void;
-  onCloseCityPicker: () => void;
-  placeholder?: string;
-}
+import { useEffect, useState } from 'react';
+import { MapPin, Search, Store, X } from 'lucide-react';
+import { searchPois } from '@/lib/amap';
+import { isLocated, streetSearch, type Place, type Point, type Streets } from '@/lib/map-data';
+import { formatDistance, haversineDistance } from '@/lib/geo';
+import type { MergedShop } from '@/lib/types';
 
 export default function MapSearchBox({
-  visible, onSearch, onPoiSelect, onClose,
-  currentCity, isAutoCity, showCityPicker,
-  onToggleCityPicker, onCitySelect, onAutoMode, onCloseCityPicker,
-  placeholder = '搜索地点...',
-}: MapSearchBoxProps) {
-  const [keyword, setKeyword] = useState('');
-  const [results, setResults] = useState<PoiResult[]>([]);
+  shops,
+  center,
+  data,
+  city,
+  radius,
+  onSelect,
+  onClose,
+}: {
+  shops: MergedShop[];
+  center: Point;
+  data: Streets | null;
+  city: string;
+  radius: number;
+  onSelect: (place: Place) => void;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [online, setOnline] = useState<Place[]>([]);
   const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const query = text.toLowerCase().trim();
+  const { lng, lat } = center;
   useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    const trimmed = keyword.trim();
-    if (!trimmed) {
-      setResults([]);
-      setLoading(false);
-      setSearched(false);
-      return;
-    }
-
-    setLoading(true);
-    debounceRef.current = setTimeout(() => {
-      let settled = false;
-      const searchTimeout = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          setResults([]);
-          setLoading(false);
-          setSearched(true);
-        }
-      }, 12_000);
-
-      onSearch(trimmed, (searchResults) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(searchTimeout);
-        setResults(searchResults);
+    let active = true;
+    const timer = setTimeout(async () => {
+      let result = await searchPois(query, { lng, lat }, city, radius).catch(() => []);
+      if (active && query && !result.length)
+        result = await searchPois(query, undefined, city).catch(() => []);
+      if (active) {
+        setOnline(result);
         setLoading(false);
-        setSearched(true);
-      });
-    }, 500);
-
+      }
+    }, 300);
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
+      active = false;
+      clearTimeout(timer);
     };
-  }, [keyword, onSearch]);
+  }, [query, lng, lat, city, radius]);
 
-  const handleClear = useCallback(() => {
-    setKeyword('');
-    setResults([]);
-    setLoading(false);
-    setSearched(false);
-  }, []);
-
-  const handlePoiClick = useCallback((poi: PoiResult) => {
-    onPoiSelect(poi);
-  }, [onPoiSelect]);
-
-  if (!visible) return null;
-
-  const cityLabel = isAutoCity && currentCity ? `定位 · ${currentCity}` : currentCity || '选择城市';
-
+  const local: Place[] = shops
+    .filter(isLocated)
+    .filter((s) => [s.name, s.address, s.category, ...(s.tags ?? [])].join(' ').toLowerCase().includes(query))
+    .map((s) => ({ name: s.name, address: s.address, lng: s.lng, lat: s.lat, shopId: s.id }));
+  const names = new Set(local.map((s) => s.name));
+  const places = [...local, ...online.filter((p) => !names.has(p.name)), ...streetSearch(data, query, center)]
+    .map((p) => ({ ...p, meters: haversineDistance(lng, lat, p.lng, p.lat) }))
+    .sort((a, b) => a.meters - b.meters)
+    .slice(0, 20);
   return (
-    <div className="absolute top-3 left-3 z-20 w-[calc(100%-24px)] sm:w-[380px]">
-      <div className="bg-surface/95 backdrop-blur-md border border-border rounded-[var(--radius-card)] shadow-[var(--shadow-elevated)] overflow-hidden">
-        <div className="flex items-center gap-1 px-2 py-2 border-b border-border">
-          <button
-            onClick={onToggleCityPicker}
-            className="flex items-center gap-0.5 px-2 py-1 text-sm text-primary font-medium hover:bg-primary-muted/60 rounded-[var(--radius-button)] transition-colors shrink-0 max-w-[120px] truncate"
-          >
-            {cityLabel}
-            <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-
-          <div className="w-px h-4 bg-border shrink-0" />
-
-          <svg className="w-4 h-4 text-muted shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-
-          <input
-            type="text"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder={placeholder}
-            className="flex-1 mx-2 py-1 text-sm outline-none bg-transparent text-foreground placeholder:text-muted/70"
-          />
-
-          <button
-            onClick={keyword ? handleClear : onClose}
-            className="p-0.5 rounded-full hover:bg-primary-muted/50 text-muted hover:text-foreground transition-colors"
-            aria-label={keyword ? '清除搜索' : '关闭搜索'}
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        {showCityPicker && (
-          <CityPicker
-            currentCity={currentCity}
-            isAuto={isAutoCity}
-            onCitySelect={onCitySelect}
-            onAutoMode={onAutoMode}
-            onClose={onCloseCityPicker}
-          />
-        )}
-
-        {(loading || results.length > 0 || (searched && results.length === 0)) && !showCityPicker && (
-          <div className="max-h-[250px] overflow-y-auto">
-            {loading && (
-              <div className="flex items-center justify-center py-6">
-                <span className="animate-spin rounded-full h-5 w-5 border-2 border-primary border-t-transparent" />
-                <span className="ml-2 text-sm text-muted">搜索中...</span>
-              </div>
+    <div
+      className="map-search float-panel"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onClose();
+      }}
+    >
+      <div className="flex items-center pl-2.5 gap-2">
+        <Search size={18} className="text-muted" />
+        <input
+          className="flex-1 min-w-0 outline-none text-sm h-10"
+          placeholder="搜索地点..."
+          value={text}
+          autoFocus
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && places.length) onSelect(places[0]);
+          }}
+          onChange={(e) => {
+            setText(e.target.value);
+            setLoading(!!process.env.NEXT_PUBLIC_AMAP_KEY);
+            setOnline([]);
+          }}
+        />
+        <button className="round-tool" aria-label="关闭搜索" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <div className="overflow-y-auto overscroll-contain border-t border-border py-1">
+        {!query && <p className="px-3 py-2 text-xs text-muted">附近地点</p>}
+        {places.map((p, i) => (
+          <button key={i} className="menu-item" onClick={() => onSelect(p)}>
+            {p.shopId ? (
+              <Store size={17} className="text-primary" />
+            ) : (
+              <MapPin size={17} className="text-muted" />
             )}
-
-            {!loading && searched && results.length === 0 && (
-              <div className="px-4 py-6 text-center text-sm text-muted">没有找到结果</div>
-            )}
-
-            {!loading && results.map((poi, index) => (
-              <button
-                key={poi.shopId ?? poi.amapPoiId ?? index}
-                onClick={() => handlePoiClick(poi)}
-                className="w-full text-left px-4 py-2.5 hover:bg-primary-muted/50 transition-colors border-b border-border/50 last:border-b-0"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-foreground truncate flex items-center gap-1.5">
-                    {poi.name}
-                    {poi.isLocalShop && <Badge variant="success">已收录</Badge>}
-                  </span>
-                  {poi.distance != null && (
-                    <span className="text-xs text-muted flex-shrink-0">
-                      {poi.distance < 1000 ? `${Math.round(poi.distance)}m` : `${(poi.distance / 1000).toFixed(1)}km`}
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-muted truncate mt-0.5">{poi.address}</div>
-              </button>
-            ))}
-          </div>
+            <span className="min-w-0 flex-1">
+              <strong className="font-semibold truncate block">{p.name}</strong>
+              <span className="block text-xs text-muted truncate">{p.address}</span>
+            </span>
+            <span className="text-muted text-xs">{formatDistance(p.meters)}</span>
+          </button>
+        ))}
+        {loading ? (
+          <p className="p-3 text-sm text-muted">正在查找地点…</p>
+        ) : (
+          !places.length && <p className="p-3 text-sm text-muted">没有找到结果，试试在地图上直接选点</p>
         )}
       </div>
     </div>

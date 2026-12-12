@@ -16,7 +16,15 @@ const ACTION_CONFIG = {
   delete: { label: '删除', variant: 'warning' as const },
 };
 
-function ChangeItem({ entry, typeLabel, onRevert }: { entry: ChangeEntry; typeLabel: string; onRevert: () => void }) {
+function ChangeItem({
+  entry,
+  typeLabel,
+  onRevert,
+}: {
+  entry: ChangeEntry;
+  typeLabel: string;
+  onRevert: () => void;
+}) {
   const actionConfig = ACTION_CONFIG[entry.action];
 
   return (
@@ -27,13 +35,27 @@ function ChangeItem({ entry, typeLabel, onRevert }: { entry: ChangeEntry; typeLa
           <p className="min-w-0 truncate text-sm font-medium text-foreground">{entry.name}</p>
         </div>
         <div className="mt-1 flex items-center gap-2 text-xs text-muted">
-          <span>{new Date(entry.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-          {entry.entity === 'review' && entry.shopName && <span className="truncate">关联：{entry.shopName}</span>}
+          <span>
+            {new Date(entry.updatedAt).toLocaleString('zh-CN', {
+              month: '2-digit',
+              day: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
+          {entry.entity === 'review' && entry.shopName && (
+            <span className="truncate">关联：{entry.shopName}</span>
+          )}
         </div>
       </div>
       <Badge variant={actionConfig.variant}>{actionConfig.label}</Badge>
       {entry.status === 'draft' && (
-        <Button variant="ghost" size="sm" onClick={onRevert} className="text-muted hover:text-red-600 hover:bg-red-50">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onRevert}
+          className="text-muted hover:text-red-600 hover:bg-red-50"
+        >
           回退
         </Button>
       )}
@@ -87,10 +109,17 @@ function buildTree(changes: ChangeEntry[]): TreeGroup[] {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-function ChangeGroup({ group, onRequestRevert }: { group: TreeGroup; onRequestRevert: (entry: ChangeEntry) => void }) {
+function ChangeGroup({
+  group,
+  onRequestRevert,
+}: {
+  group: TreeGroup;
+  onRequestRevert: (entry: ChangeEntry) => void;
+}) {
   const [open, setOpen] = useState(true);
   const itemCount = (group.shopChange ? 1 : 0) + group.reviews.length;
-  const hasDraft = group.shopChange?.status === 'draft' || group.reviews.some((review) => review.status === 'draft');
+  const hasDraft =
+    group.shopChange?.status === 'draft' || group.reviews.some((review) => review.status === 'draft');
 
   return (
     <Card className="overflow-hidden">
@@ -129,7 +158,11 @@ function ChangeGroup({ group, onRequestRevert }: { group: TreeGroup; onRequestRe
           {group.shopChange && (
             <section>
               <p className="mb-2 px-1 text-xs font-medium text-muted">店铺资料</p>
-              <ChangeItem entry={group.shopChange} typeLabel="资料" onRevert={() => onRequestRevert(group.shopChange!)} />
+              <ChangeItem
+                entry={group.shopChange}
+                typeLabel="资料"
+                onRevert={() => onRequestRevert(group.shopChange!)}
+              />
             </section>
           )}
           {group.reviews.length > 0 && (
@@ -137,7 +170,12 @@ function ChangeGroup({ group, onRequestRevert }: { group: TreeGroup; onRequestRe
               <p className="mb-2 px-1 text-xs font-medium text-muted">点评记录</p>
               <div className="space-y-2">
                 {group.reviews.map((review) => (
-                  <ChangeItem key={review.id} entry={review} typeLabel="点评" onRevert={() => onRequestRevert(review)} />
+                  <ChangeItem
+                    key={review.id}
+                    entry={review}
+                    typeLabel="点评"
+                    onRevert={() => onRequestRevert(review)}
+                  />
                 ))}
               </div>
             </section>
@@ -148,7 +186,13 @@ function ChangeGroup({ group, onRequestRevert }: { group: TreeGroup; onRequestRe
   );
 }
 
-function ChangeTree({ changes, onRequestRevert }: { changes: ChangeEntry[]; onRequestRevert: (entry: ChangeEntry) => void }) {
+function ChangeTree({
+  changes,
+  onRequestRevert,
+}: {
+  changes: ChangeEntry[];
+  onRequestRevert: (entry: ChangeEntry) => void;
+}) {
   const groups = useMemo(() => buildTree(changes), [changes]);
   return (
     <div className="space-y-3">
@@ -161,10 +205,14 @@ function ChangeTree({ changes, onRequestRevert }: { changes: ChangeEntry[]; onRe
 
 export default function ChangeList() {
   const changes = useAllChanges();
-  const [confirmState, setConfirmState] = useState<{ onConfirm: () => void } | null>(null);
+  const [confirmState, setConfirmState] = useState<{ message: string; onConfirm: () => void } | null>(null);
 
   const handleRequestRevert = useCallback((entry: ChangeEntry) => {
     setConfirmState({
+      message:
+        entry.entity === 'shop' && entry.action === 'create'
+          ? '将移除这家新店及其点评草稿、收藏、到访记录和本机封面。确定回退吗？'
+          : '确定要回退此变更吗？回退后将恢复为原始数据。',
       onConfirm: async () => {
         setConfirmState(null);
         await revertChange(entry.entity, entry.id);
@@ -185,8 +233,19 @@ export default function ChangeList() {
     return (
       <EmptyState
         icon={
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            className="h-10 w-10"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={1.5}
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+            />
           </svg>
         }
         title="暂无变更"
@@ -224,7 +283,7 @@ export default function ChangeList() {
       <ConfirmDialog
         open={!!confirmState}
         title="回退变更"
-        message="确定要回退此变更吗？回退后将恢复为原始数据。"
+        message={confirmState?.message ?? ''}
         confirmText="回退"
         variant="danger"
         onConfirm={confirmState?.onConfirm ?? (() => {})}
