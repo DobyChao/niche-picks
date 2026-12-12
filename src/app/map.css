@@ -44,7 +44,10 @@
   gap: 8px;
 }
 .map-credit.live {
-  bottom: 30px;
+  bottom: 26px;
+}
+.map-credit.live:has(span) ~ .map-scale {
+  bottom: 44px;
 }
 .map-credit a:hover {
   text-decoration: underline;
@@ -272,7 +275,7 @@
 .shop-marker.highlighted,
 .shop-marker:hover,
 .shop-marker:focus-visible {
-  transform: translateY(-5px) scale(1.12);
+  transform: scale(1.1);
   z-index: 6;
 }
 .shop-marker.highlighted span,
@@ -280,7 +283,7 @@
   background: #2b2b29;
   color: white;
 }
-.shop-marker:not(:hover) span.only-on-hover {
+.shop-marker:not(:hover, :focus-visible) span.only-on-hover {
   display: none;
 }
 .location-dot,
@@ -337,6 +340,9 @@
     height: 40px;
     bottom: 18px;
     padding: 0 16px;
+  }
+  .map-credit.live ~ .random-shop {
+    bottom: 25px;
   }
   .pick-prompt,
   .area-button {
@@ -409,6 +415,9 @@
   }
 }
 @media (max-width: 619px), (max-width: 800px) and (min-height: 501px) {
+  .shop-panel:not(.folded) + .explore-map .map-frame:has(.map-credit.live) {
+    bottom: 12px;
+  }
   .shop-panel:not(.folded) + .explore-map .map-credit {
     bottom: 17px;
     flex-direction: column;

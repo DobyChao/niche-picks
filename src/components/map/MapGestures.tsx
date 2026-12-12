@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { translate, zoomAround, type Camera, type Point, type Position, type Size } from '@/lib/map-data';
 
 export default function MapGestures({
@@ -14,7 +14,6 @@ export default function MapGestures({
   onMove: (camera: Camera) => void;
   onPick: (point: Point) => void;
 }) {
-  const el = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, Position>());
   const start = useRef<{ camera: Camera; x: number; y: number; distance: number; moved: boolean } | null>(
     null,
@@ -30,25 +29,6 @@ export default function MapGestures({
     return { x: event.clientX - box.left - size.width / 2, y: event.clientY - box.top - size.height / 2 };
   }
 
-  useEffect(() => {
-    const node = el.current;
-    function wheel(e: WheelEvent) {
-      e.preventDefault();
-      const rect = node!.getBoundingClientRect();
-      const delta = -Math.max(-1, Math.min(1, e.deltaY / (e.ctrlKey ? 40 : 240)));
-      onMove(
-        zoomAround(
-          camera,
-          delta,
-          e.clientX - rect.left - size.width / 2,
-          e.clientY - rect.top - size.height / 2,
-        ),
-      );
-    }
-    node?.addEventListener('wheel', wheel, { passive: false });
-    return () => node?.removeEventListener('wheel', wheel);
-  }, [size, camera, onMove]);
-
   function release(event: React.PointerEvent<HTMLDivElement>) {
     if (!pointers.current.delete(event.pointerId)) return;
     const pos = local(event);
@@ -62,24 +42,10 @@ export default function MapGestures({
   return (
     <div
       className="absolute inset-0 touch-none cursor-grab active:cursor-grabbing"
-      ref={el}
+      data-map-surface
       data-testid="map-surface"
       aria-label="地图，拖动平移，滚轮缩放，单击选点"
       tabIndex={0}
-      onKeyDown={(e) => {
-        const keys: Record<string, number[]> = {
-          ArrowLeft: [-60, 0],
-          ArrowRight: [60, 0],
-          ArrowUp: [0, -60],
-          ArrowDown: [0, 60],
-        };
-        if (keys[e.key]) {
-          e.preventDefault();
-          onMove(translate(camera, keys[e.key][0], keys[e.key][1]));
-        }
-        if (e.key === 'Enter') onPick({ lng: camera.lng, lat: camera.lat });
-        if (e.key === '+' || e.key === '-') onMove(zoomAround(camera, e.key === '+' ? 1 : -1));
-      }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);

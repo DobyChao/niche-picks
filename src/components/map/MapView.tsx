@@ -1,6 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
 import {
   Check,
   Dices,
@@ -18,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import type { MergedShop } from '@/lib/types';
-import { addressOf } from '@/lib/amap';
+import { addressOf, type AmapInstance } from '@/lib/amap';
 import { wgs84ToGcj02 } from '@/lib/geo';
 import { isExample } from '@/lib/guide';
 import { createAnchor, type SortAnchor } from '@/lib/shop-list-prefs';
@@ -29,6 +38,7 @@ import {
   pixelsPerMeter,
   project,
   streetAt,
+  translate,
   withinShanghai,
   zoomAround,
   type Point,
@@ -113,6 +123,7 @@ export default function MapView({
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
+  const [liveMap, setLiveMap] = useState<AmapInstance | null>(null);
   const [viewport, setViewport] = useState<Camera | null>(null);
   const [data, setData] = useState<Streets | null>(null);
   const [popup, setPopup] = useState<'search' | 'layers' | 'anchor' | null>(null);
@@ -204,14 +215,54 @@ export default function MapView({
     };
   }, [close, popup, place, cluster, anchorPick, picking, onCancelPicking, expanded, onExpand]);
 
+  const startMoving = useCallback(() => {
+    close();
+    setMoved(true);
+  }, [close]);
   const move = useCallback(
     (next: Camera) => {
-      setViewport(next);
-      close();
-      setMoved(true);
+      if (liveMap) liveMap.setZoomAndCenter(next.zoom, [next.lng, next.lat], true);
+      else setViewport(next);
+      startMoving();
     },
-    [close],
+    [liveMap, startMoving],
   );
+  // A single wheel handler also covers the React markers above the native surface.
+  const lastWheel = useRef(-Infinity);
+  const wheel = useEffectEvent((event: WheelEvent) => {
+    if (
+      !event.deltaY ||
+      !(event.target instanceof Element) ||
+      !event.target.closest('[data-map-surface], .shop-marker, .anchor-dot')
+    )
+      return;
+    event.preventDefault();
+    const bounds = root.current!.getBoundingClientRect();
+    const dx = event.clientX - bounds.left - size.width / 2,
+      dy = event.clientY - bounds.top - size.height / 2;
+    if (!liveMap || !window.AMap) {
+      const delta = -Math.max(-1, Math.min(1, event.deltaY / (event.ctrlKey ? 40 : 240)));
+      move(zoomAround(camera, delta, dx, dy));
+      return;
+    }
+    if (event.timeStamp - lastWheel.current < 100) return;
+    lastWheel.current = event.timeStamp;
+    const z = liveMap.getZoom();
+    const target = Math.max(8, Math.min(18, event.deltaY < 0 ? Math.floor(z + 1.001) : Math.ceil(z - 1.001)));
+    if (target === z) return;
+    // Place the cursor's coordinate back under the cursor at the target zoom.
+    const ratio = 1 - 2 ** (z - target);
+    const { lng, lat } = liveMap.containerToLngLat(
+      new window.AMap.Pixel(size.width / 2 + dx * ratio, size.height / 2 + dy * ratio),
+    );
+    move({ lng, lat, zoom: target });
+  });
+  useEffect(() => {
+    const node = root.current!;
+    const run = (event: WheelEvent) => wheel(event);
+    node.addEventListener('wheel', run, { passive: false, capture: true });
+    return () => node.removeEventListener('wheel', run, true);
+  }, []);
   const reset = useCallback(() => {
     move(guideCamera(size));
     setMoved(false);
@@ -281,9 +332,15 @@ export default function MapView({
     }
     setPlace({ ...point, name: '', address: streetAt(data, point) });
   }
+  // The SDK owns the projection in online mode, including fractional zoom and viewport changes.
+  const toScreen = useCallback(
+    (point: Point) =>
+      liveMap ? liveMap.lngLatToContainer([point.lng, point.lat]) : project(point, camera, size),
+    [liveMap, camera, size],
+  );
   const pins = useMemo(
-    () => placeMarkers(shops, camera, size, hoveredId || selectedId),
-    [shops, camera, size, hoveredId, selectedId],
+    () => placeMarkers(shops, toScreen, size, hoveredId || selectedId),
+    [shops, toScreen, size, hoveredId, selectedId],
   );
   function select(shop: MergedShop) {
     close();
@@ -299,17 +356,42 @@ export default function MapView({
     setPopup(popup === type ? null : type);
   };
   const position = (p: Point) => {
-    const { x, y } = project(p, camera, size);
+    const { x, y } = toScreen(p);
     return { left: x, top: y };
   };
   const scale = pixelsPerMeter(camera);
   const step = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].find((n) => n * scale >= 41) ?? 20000;
 
   return (
-    <div className="map-frame" ref={root} role="region" aria-label="店铺地图">
+    <div
+      className="map-frame"
+      ref={root}
+      role="region"
+      aria-label="店铺地图"
+      onKeyDown={(e) => {
+        if (!(e.target instanceof HTMLElement) || !e.target.matches('[data-map-surface]')) return;
+        const keys: Record<string, number[]> = {
+          ArrowLeft: [-60, 0],
+          ArrowRight: [60, 0],
+          ArrowUp: [0, -60],
+          ArrowDown: [0, 60],
+        };
+        if (keys[e.key]) {
+          e.preventDefault();
+          move(translate(camera, keys[e.key][0], keys[e.key][1]));
+        }
+        if (e.key === 'Enter') choose({ lng: camera.lng, lat: camera.lat });
+        if (e.key === '+' || e.key === '-') move(zoomAround(camera, e.key === '+' ? 1 : -1));
+      }}
+    >
       {!!size.width && (
         <>
           <MapBase
+            liveMap={liveMap}
+            onReady={setLiveMap}
+            onCamera={setViewport}
+            onInteraction={startMoving}
+            onPick={choose}
             pins={pins}
             data={data}
             camera={camera}
@@ -317,9 +399,10 @@ export default function MapView({
             labels={showLabels}
             exampleMode={exampleMode}
           />
-          <MapGestures size={size} camera={camera} onMove={move} onPick={choose} />
+          {!liveMap && <MapGestures size={size} camera={camera} onMove={move} onPick={choose} />}
           {pins.map((pin) => (
             <ShopMarker
+              map={liveMap}
               key={pin.shop.id}
               pin={pin}
               labels={showNames}
@@ -368,7 +451,7 @@ export default function MapView({
                     allShops
                       .filter(isLocated)
                       .filter((shop) => {
-                        const { x, y } = project(shop, camera, size);
+                        const { x, y } = toScreen(shop);
                         return x >= 0 && x <= size.width && y >= 0 && y <= size.height;
                       })
                       .map((s) => s.id),
@@ -557,7 +640,7 @@ export default function MapView({
             <MapActionMenu
               key={place.lng + ',' + place.lat}
               place={place}
-              camera={camera}
+              position={toScreen(place)}
               size={size}
               shops={allShops}
               picking={picking}

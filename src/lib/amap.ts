@@ -1,5 +1,5 @@
 import { guardAmapCallback, AMAP_CALLBACK_TIMEOUT_MS } from './amap-guard';
-import type { Point, Place } from './map-data';
+import type { Point, Place, Position } from './map-data';
 
 type Pair = [number, number];
 interface Poi {
@@ -22,11 +22,29 @@ export interface AmapInstance {
   setZoomAndCenter: (zoom: number, center: Pair, immediately?: boolean) => void;
   destroy: () => void;
   resize?: () => void;
-  on: (name: string, handler: () => void) => void;
+  getCenter: () => Point;
+  getZoom: () => number;
+  lngLatToContainer: (point: Pair) => Position;
+  containerToLngLat: (pixel: Position) => Point;
+  on(name: 'click', handler: (event: { lnglat: Point }) => void): void;
+  on(name: string, handler: () => void): void;
   setFeatures: (features: string[]) => void;
 }
+export interface AmapMarker {
+  setMap: (map: AmapInstance | null) => void;
+  setTop: (top: boolean) => void;
+}
 export interface AmapApi {
+  Marker: new (options: {
+    map: AmapInstance;
+    position: Pair;
+    content: HTMLElement;
+    anchor: 'center';
+    offset: Position;
+    bubble: boolean;
+  }) => AmapMarker;
   Map: new (container: HTMLElement, options: Record<string, unknown>) => AmapInstance;
+  Pixel: new (x: number, y: number) => Position;
   plugin: (plugins: string[], ready: () => void) => void;
   Geocoder: new () => { getAddress: (center: Pair, callback: AddressCallback) => void };
   PlaceSearch: new (options: Record<string, unknown>) => {
@@ -107,7 +125,11 @@ export async function searchPois(query: string, center?: Point, city?: string, r
                   name: poi.name,
                   lng: poi.location.lng,
                   lat: poi.location.lat,
-                  category: poi.type?.split(';')[0],
+                  category: poi.type
+                    ?.split(';')
+                    .map((part) => part.trim())
+                    .filter((part) => part && !part.endsWith('相关'))
+                    .at(-1),
                   phone: String(poi.tel || ''),
                   amapPoiId: poi.id,
                   address: String(

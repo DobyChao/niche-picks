@@ -32,7 +32,7 @@ import ShopCard from './ShopCard';
 
 const groups = [
   ['全部', ''],
-  ['美食', 'noodles'],
+  ['美食', 'restaurant'],
   ['咖啡', 'coffee'],
   ['甜品', 'cake'],
   ['酒吧', 'bar'],

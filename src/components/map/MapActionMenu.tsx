@@ -3,13 +3,13 @@
 import { useEffect, useState } from 'react';
 import { Check, Flag, MapPin, Plus, Radar, X } from 'lucide-react';
 import type { MergedShop } from '@/lib/types';
-import { isLocated, project, type Camera, type Place, type Size } from '@/lib/map-data';
+import { isLocated, type Position, type Place, type Size } from '@/lib/map-data';
 import { formatDistance, haversineDistance } from '@/lib/geo';
 import { addressOf } from '@/lib/amap';
 
 export default function MapActionMenu({
   place,
-  camera,
+  position,
   size,
   shops,
   picking,
@@ -19,7 +19,7 @@ export default function MapActionMenu({
   onSelect,
 }: {
   place: Place;
-  camera: Camera;
+  position: Position;
   size: Size;
   shops: MergedShop[];
   picking: boolean;
@@ -30,7 +30,7 @@ export default function MapActionMenu({
 }) {
   const [nearby, setNearby] = useState(false);
   const [address, setAddress] = useState(place.address);
-  const { x, y } = project(place, camera, size);
+  const { x, y } = position;
   const width = Math.min(264, size.width - 24);
   const left = Math.max(
     12,
