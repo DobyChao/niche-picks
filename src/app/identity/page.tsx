@@ -1,7 +1,7 @@
 'use client';
 
-import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useMounted } from '@/lib/use-mounted';
+import { useState } from 'react';
 import {
   clearSyncIdentity,
   getSavedSyncIdentity,
@@ -17,18 +17,16 @@ import Badge from '@/components/ui/Badge';
 import Toast from '@/components/ui/Toast';
 
 export default function IdentityPage() {
-  const [token, setToken] = useState('');
-  const [authorName, setAuthorName] = useState('');
-  const [hasSavedIdentity, setHasSavedIdentity] = useState(false);
+  return useMounted() ? <IdentityForm /> : null;
+}
+
+function IdentityForm() {
+  const [initial] = useState(getSavedSyncIdentity);
+  const [token, setToken] = useState(initial.token);
+  const [authorName, setAuthorName] = useState(initial.authorName);
+  const [hasSavedIdentity, setHasSavedIdentity] = useState(!!initial.token);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  useEffect(() => {
-    const saved = getSavedSyncIdentity();
-    setToken(saved.token);
-    setAuthorName(saved.authorName);
-    setHasSavedIdentity(Boolean(saved.token));
-  }, []);
 
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,7 +35,7 @@ export default function IdentityPage() {
     const nextAuthorName = authorName.trim();
 
     if (!nextToken) {
-      setMessage({ type: 'error', text: '请输入 User Token' });
+      setMessage({ type: 'error', text: '请输入邀请令牌' });
       return;
     }
     if (!nextAuthorName) {
@@ -55,7 +53,8 @@ export default function IdentityPage() {
       setAuthorName(nextAuthorName);
       setHasSavedIdentity(true);
 
-      const pullResult = await autoPullIfReady();
+      if (!hasSavedIdentity) localStorage.removeItem('map_viewport');
+      const pullResult = await autoPullIfReady(true);
       if (pullResult.status === 'success') {
         const total = pullResult.shopCount + pullResult.reviewCount;
         setMessage({
@@ -86,10 +85,10 @@ export default function IdentityPage() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto w-full p-4 md:p-6 space-y-6">
+    <div className="max-w-2xl mx-auto w-full p-4 md:p-6 space-y-6">
       <PageHeader
         title="同步身份"
-        description="配置这台设备用于同步的 User Token 和提交昵称。"
+        description="输入管理员发给你的邀请令牌，与朋友共享店铺和点评。"
         backHref="/sync"
         backLabel="返回同步管理"
       />
@@ -98,9 +97,9 @@ export default function IdentityPage() {
         <form onSubmit={handleSave} className="space-y-5">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-lg font-bold text-foreground">本机认证信息</h2>
+              <h2 className="text-lg font-bold text-foreground">连接共享地图</h2>
               <p className="mt-1 text-xs text-muted">
-                信息只保存在当前浏览器，不会作为账号登录状态共享到其他设备。
+                令牌只保存在这个浏览器中。收藏、足迹和本机封面不会上传。
               </p>
             </div>
             {hasSavedIdentity && <Badge variant="success">已保存</Badge>}
@@ -108,16 +107,17 @@ export default function IdentityPage() {
 
           <Input
             id="identity-token"
-            label="User Token"
+            label="邀请令牌"
             type="password"
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            placeholder="输入你的同步 Token"
+            placeholder="输入邀请令牌"
           />
 
           <Input
             id="identity-author"
             label="昵称"
+            maxLength={40}
             value={authorName}
             onChange={(e) => setAuthorName(e.target.value)}
             placeholder="提交审核时显示的昵称"
@@ -128,21 +128,23 @@ export default function IdentityPage() {
               {isSaving ? '验证中...' : '验证并保存'}
             </Button>
             {hasSavedIdentity && (
-              <Button type="button" variant="secondary" onClick={handleClear} disabled={isSaving} className="hover:text-red-600 hover:border-red-200 hover:bg-red-50">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleClear}
+                disabled={isSaving}
+                className="hover:text-red-600 hover:border-red-200 hover:bg-red-50"
+              >
                 清除本机身份
               </Button>
             )}
           </div>
 
-          {message && <Toast variant={message.type === 'success' ? 'success' : 'error'}>{message.text}</Toast>}
+          {message && (
+            <Toast variant={message.type === 'success' ? 'success' : 'error'}>{message.text}</Toast>
+          )}
         </form>
       </Card>
-
-      <div className="flex gap-4">
-        <Link href="/" className="text-sm text-muted hover:text-foreground transition-colors">
-          返回首页
-        </Link>
-      </div>
     </div>
   );
 }

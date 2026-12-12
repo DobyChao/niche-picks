@@ -1,9 +1,13 @@
+import type { PersonalPlace } from '@/lib/personal';
 import Dexie, { type Table } from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type {
-  ServerShop, ServerReview,
-  ShopChange, ReviewChange,
-  MergedShop, MergedReview,
+  ServerShop,
+  ServerReview,
+  ShopChange,
+  ReviewChange,
+  MergedShop,
+  MergedReview,
   ChangeStatus,
 } from '@/lib/types';
 import { v4 as uuidv4 } from 'uuid';
@@ -13,6 +17,7 @@ class LocalDB extends Dexie {
   localReviews!: Table<ServerReview, string>;
   shopChanges!: Table<ShopChange, string>;
   reviewChanges!: Table<ReviewChange, string>;
+  personal!: Table<PersonalPlace, string>;
 
   constructor() {
     super('XiaozhongReviewDB_v2');
@@ -22,6 +27,11 @@ class LocalDB extends Dexie {
       shopChanges: 'id, status, syncId',
       reviewChanges: 'id, shopId, status, syncId',
     });
+    this.version(2).stores({
+      personal: 'id',
+      // Keep the v2 store intact for existing installations. It is no longer read or written.
+      exampleReviews: 'id, shopId',
+    });
   }
 }
 
@@ -29,135 +39,59 @@ export const db = new LocalDB();
 
 // ─── 合并读取（桶 B 优先，桶 A 兜底） ──────────────────────────────────────────
 
-export async function getMergedShop(id: string): Promise<MergedShop | null> {
-  let shopData: Omit<ServerShop, never> | null = null;
-  let _syncBadge: ChangeStatus = 'synced' as ChangeStatus;
-  let _syncId: string | null = null;
-
-  const change = await db.shopChanges.get(id);
-  if (change) {
-    const { status, syncId, ...data } = change;
-    shopData = data;
-    _syncBadge = status;
-    _syncId = syncId;
-  } else {
-    const base = await db.localShops.get(id);
-    if (!base) return null;
-    shopData = base;
+function merge<T extends ServerShop | ServerReview>(
+  base: T[],
+  changes: (T & { status: ChangeStatus; syncId: string | null })[],
+) {
+  const result = new Map<string, T & { _syncBadge: 'synced' | ChangeStatus; _syncId: string | null }>();
+  for (const item of base) {
+    if (!item.isDeleted) result.set(item.id, { ...item, _syncBadge: 'synced', _syncId: null });
   }
+  for (const change of changes) {
+    if (change.isDeleted) result.delete(change.id);
+    else result.set(change.id, { ...change, _syncBadge: change.status, _syncId: change.syncId });
+  }
+  return Array.from(result.values());
+}
 
-  // Compute review aggregates
-  const [reviewBases, reviewChanges] = await Promise.all([
-    db.localReviews.where('shopId').equals(id).toArray(),
-    db.reviewChanges.where('shopId').equals(id).toArray(),
+export async function getMergedReviews(shopId?: string): Promise<MergedReview[]> {
+  const [bases, changes] = await Promise.all([
+    shopId ? db.localReviews.where('shopId').equals(shopId).toArray() : db.localReviews.toArray(),
+    shopId ? db.reviewChanges.where('shopId').equals(shopId).toArray() : db.reviewChanges.toArray(),
   ]);
-  const rcMap = new Map(reviewChanges.map((c) => [c.id, c]));
-  const ratings: number[] = [];
-  const prices: number[] = [];
-  for (const c of reviewChanges) {
-    if (!c.isDeleted) { ratings.push(c.rating); if (c.avgPrice != null) prices.push(c.avgPrice); }
-  }
-  for (const b of reviewBases) {
-    if (!b.isDeleted && !rcMap.has(b.id)) { ratings.push(b.rating); if (b.avgPrice != null) prices.push(b.avgPrice); }
-  }
-
-  return {
-    ...shopData, _syncBadge, _syncId,
-    reviewCount: ratings.length,
-    avgRating: ratings.length > 0 ? ratings.reduce((a, b) => a + b, 0) / ratings.length : undefined,
-    avgPrice: prices.length > 0 ? prices.reduce((a, b) => a + b, 0) / prices.length : undefined,
-  };
+  return merge<ServerReview>(bases, changes);
 }
 
 export async function getMergedShops(): Promise<MergedShop[]> {
-  const [bases, changes, reviewBases, reviewChanges] = await Promise.all([
+  const [bases, changes, reviews] = await Promise.all([
     db.localShops.toArray(),
     db.shopChanges.toArray(),
-    db.localReviews.toArray(),
-    db.reviewChanges.toArray(),
+    getMergedReviews(),
   ]);
-  const changeMap = new Map(changes.map((c) => [c.id, c]));
-
-  // Build merged reviews for aggregation
-  const reviewChangeMap = new Map(reviewChanges.map((c) => [c.id, c]));
-  const mergedReviews: { shopId: string; rating: number; avgPrice: number | null }[] = [];
-  for (const c of reviewChanges) {
-    if (!c.isDeleted) mergedReviews.push({ shopId: c.shopId, rating: c.rating, avgPrice: c.avgPrice });
-  }
-  for (const b of reviewBases) {
-    if (!b.isDeleted && !reviewChangeMap.has(b.id)) {
-      mergedReviews.push({ shopId: b.shopId, rating: b.rating, avgPrice: b.avgPrice });
+  const totals = new Map<string, { rating: number; count: number; price: number; prices: number }>();
+  for (const review of reviews) {
+    const stat = totals.get(review.shopId) ?? { rating: 0, count: 0, price: 0, prices: 0 };
+    stat.count++;
+    stat.rating += review.rating;
+    if (review.avgPrice != null) {
+      stat.price += review.avgPrice;
+      stat.prices++;
     }
+    totals.set(review.shopId, stat);
   }
-
-  // Aggregate per shop
-  const shopReviewMap = new Map<string, { ratings: number[]; prices: number[] }>();
-  for (const r of mergedReviews) {
-    let entry = shopReviewMap.get(r.shopId);
-    if (!entry) { entry = { ratings: [], prices: [] }; shopReviewMap.set(r.shopId, entry); }
-    entry.ratings.push(r.rating);
-    if (r.avgPrice != null) entry.prices.push(r.avgPrice);
-  }
-
-  const result: MergedShop[] = [];
-
-  for (const change of changes) {
-    const { status, syncId, ...shopData } = change;
-    const agg = shopReviewMap.get(change.id);
-    result.push({
-      ...shopData, _syncBadge: status, _syncId: syncId,
-      reviewCount: agg ? agg.ratings.length : 0,
-      avgRating: agg && agg.ratings.length > 0 ? agg.ratings.reduce((a, b) => a + b, 0) / agg.ratings.length : undefined,
-      avgPrice: agg && agg.prices.length > 0 ? agg.prices.reduce((a, b) => a + b, 0) / agg.prices.length : undefined,
-    });
-  }
-
-  for (const base of bases) {
-    if (!changeMap.has(base.id)) {
-      const agg = shopReviewMap.get(base.id);
-      result.push({
-        ...base, _syncBadge: 'synced' as const, _syncId: null,
-        reviewCount: agg ? agg.ratings.length : 0,
-        avgRating: agg && agg.ratings.length > 0 ? agg.ratings.reduce((a, b) => a + b, 0) / agg.ratings.length : undefined,
-        avgPrice: agg && agg.prices.length > 0 ? agg.prices.reduce((a, b) => a + b, 0) / agg.prices.length : undefined,
-      });
-    }
-  }
-
-  return result.filter((s) => !s.isDeleted);
-}
-
-export async function getMergedReview(id: string): Promise<MergedReview | null> {
-  const change = await db.reviewChanges.get(id);
-  if (change) {
-    const { status, syncId, ...reviewData } = change;
-    return { ...reviewData, _syncBadge: status, _syncId: syncId };
-  }
-  const base = await db.localReviews.get(id);
-  if (!base) return null;
-  return { ...base, _syncBadge: 'synced' as const, _syncId: null };
-}
-
-export async function getMergedReviews(): Promise<MergedReview[]> {
-  const [bases, changes] = await Promise.all([
-    db.localReviews.toArray(),
-    db.reviewChanges.toArray(),
-  ]);
-  const changeMap = new Map(changes.map((c) => [c.id, c]));
-  const result: MergedReview[] = [];
-
-  for (const change of changes) {
-    const { status, syncId, ...reviewData } = change;
-    result.push({ ...reviewData, _syncBadge: status, _syncId: syncId });
-  }
-
-  for (const base of bases) {
-    if (!changeMap.has(base.id)) {
-      result.push({ ...base, _syncBadge: 'synced' as const, _syncId: null });
-    }
-  }
-
-  return result.filter((r) => !r.isDeleted);
+  return merge<ServerShop>(bases, changes).map((shop) => {
+    const stat = totals.get(shop.id);
+    return {
+      ...shop,
+      // Early offline drafts sometimes omitted optional text fields.
+      address: shop.address ?? '',
+      category: shop.category ?? '',
+      tags: shop.tags ?? [],
+      reviewCount: stat?.count ?? 0,
+      avgRating: stat ? stat.rating / stat.count : undefined,
+      avgPrice: stat?.prices ? stat.price / stat.prices : undefined,
+    };
+  });
 }
 
 // ─── Shop helpers ──────────────────────────────────────────────────────────────
@@ -179,32 +113,43 @@ export async function addShop(
   return id;
 }
 
-export async function updateShop(
-  id: string,
-  data: Partial<ServerShop>,
-): Promise<void> {
-  const existing = await getMergedShop(id);
-  if (!existing) throw new Error('Shop not found');
-  const now = new Date().toISOString();
-  await db.shopChanges.put({
-    ...existing,
-    ...data,
-    updatedAt: now,
-    status: existing._syncBadge === 'pending' ? 'pending' : 'draft',
-    syncId: existing._syncId,
+export async function updateShop(id: string, data: Partial<ServerShop>): Promise<void> {
+  await db.transaction('rw', [db.shopChanges, db.localShops], async () => {
+    const change = await db.shopChanges.get(id);
+    if (change?.status === 'pending') throw new Error('店铺正在审核中');
+    const current = change ?? (await db.localShops.get(id));
+    if (!current) throw new Error('找不到店铺');
+    await db.shopChanges.put({
+      ...current,
+      ...data,
+      id,
+      updatedAt: new Date().toISOString(),
+      status: 'draft',
+      syncId: null,
+    });
   });
 }
 
+// Removing a never-published shop also discards its dependent drafts and device-only cover.
+async function discardLocalShop(id: string) {
+  await db.reviewChanges
+    .where('shopId')
+    .equals(id)
+    .and((r) => r.status === 'draft')
+    .delete();
+  await db.personal.delete(id);
+  await db.shopChanges.delete(id);
+}
+
 export async function deleteShop(id: string): Promise<void> {
-  const existing = await getMergedShop(id);
-  if (!existing) return;
-  const now = new Date().toISOString();
-  await db.shopChanges.put({
-    ...existing,
-    isDeleted: true,
-    updatedAt: now,
-    status: existing._syncBadge === 'pending' ? 'pending' : 'draft',
-    syncId: existing._syncId,
+  await db.transaction('rw', [db.localShops, db.shopChanges, db.reviewChanges, db.personal], async () => {
+    const change = await db.shopChanges.get(id);
+    if (change?.status === 'pending') throw new Error('店铺正在审核中');
+    if (!(await db.localShops.get(id))) {
+      await discardLocalShop(id);
+      return;
+    }
+    await updateShop(id, { isDeleted: true });
   });
 }
 
@@ -227,32 +172,27 @@ export async function addReview(
   return id;
 }
 
-export async function updateReview(
-  id: string,
-  data: Partial<ServerReview>,
-): Promise<void> {
-  const existing = await getMergedReview(id);
-  if (!existing) throw new Error('Review not found');
-  const now = new Date().toISOString();
-  await db.reviewChanges.put({
-    ...existing,
-    ...data,
-    updatedAt: now,
-    status: existing._syncBadge === 'pending' ? 'pending' : 'draft',
-    syncId: existing._syncId,
+export async function updateReview(id: string, data: Partial<ServerReview>): Promise<void> {
+  await db.transaction('rw', [db.reviewChanges, db.localReviews], async () => {
+    const change = await db.reviewChanges.get(id);
+    if (change?.status === 'pending') throw new Error('点评正在审核中');
+    const current = change ?? (await db.localReviews.get(id));
+    if (!current) throw new Error('找不到点评');
+    await db.reviewChanges.put({
+      ...current,
+      ...data,
+      id,
+      updatedAt: new Date().toISOString(),
+      status: 'draft',
+      syncId: null,
+    });
   });
 }
 
 export async function deleteReview(id: string): Promise<void> {
-  const existing = await getMergedReview(id);
-  if (!existing) return;
-  const now = new Date().toISOString();
-  await db.reviewChanges.put({
-    ...existing,
-    isDeleted: true,
-    updatedAt: now,
-    status: existing._syncBadge === 'pending' ? 'pending' : 'draft',
-    syncId: existing._syncId,
+  await db.transaction('rw', [db.reviewChanges, db.localReviews], async () => {
+    if (await db.localReviews.get(id)) await updateReview(id, { isDeleted: true });
+    else if ((await db.reviewChanges.get(id))?.status === 'draft') await db.reviewChanges.delete(id);
   });
 }
 
@@ -285,11 +225,18 @@ export async function getAllChanges(): Promise<ChangeEntry[]> {
     db.reviewChanges.toArray(),
   ]);
 
-  const shopNameMap = new Map<string, string>();
+  const [shopBases, reviewBases] = await Promise.all([
+    db.localShops.bulkGet([
+      ...new Set([...shopChanges.map((s) => s.id), ...reviewChanges.map((r) => r.shopId)]),
+    ]),
+    db.localReviews.bulkGet(reviewChanges.map((r) => r.id)),
+  ]);
+  const shopNameMap = new Map(shopBases.flatMap((s) => (s ? [[s.id, s.name] as const] : [])));
+  const existingReviews = new Set(reviewBases.flatMap((r) => (r ? [r.id] : [])));
   const entries: ChangeEntry[] = [];
 
   for (const c of shopChanges) {
-    const existsInBase = await db.localShops.get(c.id);
+    const existsInBase = shopNameMap.has(c.id);
     const name = c.name || '(未命名店铺)';
     shopNameMap.set(c.id, name);
     entries.push({
@@ -303,13 +250,8 @@ export async function getAllChanges(): Promise<ChangeEntry[]> {
   }
 
   for (const c of reviewChanges) {
-    const existsInBase = await db.localReviews.get(c.id);
-    // Resolve shop name from change itself, or from shopNameMap, or bucket A
-    let shopName = shopNameMap.get(c.shopId);
-    if (!shopName) {
-      const baseShop = await db.localShops.get(c.shopId);
-      shopName = baseShop?.name;
-    }
+    const existsInBase = existingReviews.has(c.id);
+    const shopName = shopNameMap.get(c.shopId);
     entries.push({
       id: c.id,
       entity: 'review',
@@ -326,34 +268,25 @@ export async function getAllChanges(): Promise<ChangeEntry[]> {
 }
 
 export async function revertChange(entity: 'shop' | 'review', id: string): Promise<void> {
-  if (entity === 'shop') {
-    await db.shopChanges.delete(id);
-  } else {
-    await db.reviewChanges.delete(id);
-  }
+  await db.transaction('rw', [db.localShops, db.shopChanges, db.reviewChanges, db.personal], async () => {
+    if (entity === 'shop') {
+      if ((await db.shopChanges.get(id))?.status !== 'draft') return;
+      if (await db.localShops.get(id)) await db.shopChanges.delete(id);
+      else await discardLocalShop(id);
+    } else if ((await db.reviewChanges.get(id))?.status === 'draft') {
+      await db.reviewChanges.delete(id);
+    }
+  });
 }
 
 // ─── 响应式 hooks ──────────────────────────────────────────────────────────────
 
 export function useMergedShops() {
-  return useLiveQuery(
-    async () => {
-      try {
-        return await getMergedShops();
-      } catch {
-        return [] as MergedShop[];
-      }
-    },
-    [],
-  );
+  return useLiveQuery(getMergedShops, []);
 }
 
 export function useMergedReviews(shopId?: string) {
-  return useLiveQuery(async () => {
-    const all = await getMergedReviews();
-    if (shopId) return all.filter((r) => r.shopId === shopId);
-    return all;
-  }, [shopId]);
+  return useLiveQuery(() => getMergedReviews(shopId), [shopId]);
 }
 
 export function useAllChanges() {

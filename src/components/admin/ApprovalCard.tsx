@@ -7,13 +7,7 @@ import Button from '@/components/ui/Button';
 import StarRating from '@/components/ui/StarRating';
 import { cn } from '@/lib/cn';
 
-interface ChangeLogItem {
-  entity: 'shop' | 'review';
-  entityId: string;
-  action: 'create' | 'update' | 'delete';
-  snapshot: Record<string, any>;
-  timestamp: string;
-}
+import type { ChangeLogItem } from '@/lib/types';
 
 interface ApprovalBatch {
   syncId: string;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { cn } from '@/lib/cn';
 
 interface ModalProps {
@@ -8,51 +8,50 @@ interface ModalProps {
   onClose?: () => void;
   children: React.ReactNode;
   className?: string;
+  label?: string;
   maxWidth?: 'sm' | 'md' | 'lg';
 }
 
-const maxWidthClasses = {
-  sm: 'max-w-sm',
-  md: 'max-w-md',
-  lg: 'max-w-lg',
-};
+const maxWidthClasses = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-lg' };
 
-export default function Modal({
-  open,
-  onClose,
-  children,
-  className,
-  maxWidth = 'sm',
-}: ModalProps) {
+export default function Modal({ open, onClose, children, className, label, maxWidth = 'sm' }: ModalProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    const el = dialog.current;
+    if (!open || !el) return;
+    el.showModal();
+    return () => el.close();
+  }, [open]);
 
   if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#2c2416]/40 backdrop-blur-sm p-4"
-      onClick={onClose}
+    <dialog
+      ref={dialog}
+      aria-label={label}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose?.();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < box.left ||
+          event.clientX > box.right ||
+          event.clientY < box.top ||
+          event.clientY > box.bottom
+        )
+          onClose?.();
+      }}
+      className={cn(
+        'fixed inset-0 m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-[var(--radius-modal)] bg-surface text-foreground shadow-xl overscroll-contain',
+        maxWidthClasses[maxWidth],
+        className,
+      )}
     >
-      <div
-        className={cn(
-          'bg-surface rounded-[var(--radius-modal)] shadow-[var(--shadow-elevated)] w-full overflow-hidden',
-          maxWidthClasses[maxWidth],
-          className,
-        )}
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-      >
-        {children}
-      </div>
-    </div>
+      {children}
+    </dialog>
   );
 }
 

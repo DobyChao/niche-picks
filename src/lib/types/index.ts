@@ -68,7 +68,7 @@ export interface ChangeLogItem {
   entity: 'shop' | 'review';
   entityId: string;
   action: 'create' | 'update' | 'delete';
-  snapshot: any;
+  snapshot: Partial<ServerShop & ServerReview>;
   timestamp: string;
 }
 

@@ -43,7 +43,15 @@ export const SORT_LABELS: Record<ShopSort, string> = {
   distance: '距离从近到远',
 };
 
-export function loadShopListPrefs(): { sort: ShopSort; filters: ShopListFilters } {
+type ListPreferences = {
+  sort: ShopSort;
+  filters: ShopListFilters;
+  price?: number;
+  score?: number;
+  group?: string;
+};
+
+export function loadShopListPrefs(): ListPreferences {
   if (typeof window === 'undefined') {
     return { sort: 'updated', filters: DEFAULT_FILTERS };
   }
@@ -53,12 +61,16 @@ export function loadShopListPrefs(): { sort: ShopSort; filters: ShopListFilters 
     const parsed = JSON.parse(raw);
     return {
       sort: isShopSort(parsed.sort) ? parsed.sort : 'updated',
+      group: ['美食', '咖啡', '甜品', '酒吧'].includes(parsed.group) ? parsed.group : '',
+      price: [30, 50, 100].includes(parsed.price) ? parsed.price : 0,
+      score: [4, 4.5, 4.8].includes(parsed.score) ? parsed.score : 0,
       filters: {
         category: typeof parsed.filters?.category === 'string' ? parsed.filters.category : null,
         syncBadge: isSyncBadgeFilter(parsed.filters?.syncBadge) ? parsed.filters.syncBadge : null,
-        hasReviews: parsed.filters?.hasReviews === 'has' || parsed.filters?.hasReviews === 'none'
-          ? parsed.filters.hasReviews
-          : null,
+        hasReviews:
+          parsed.filters?.hasReviews === 'has' || parsed.filters?.hasReviews === 'none'
+            ? parsed.filters.hasReviews
+            : null,
       },
     };
   } catch {
@@ -66,10 +78,12 @@ export function loadShopListPrefs(): { sort: ShopSort; filters: ShopListFilters 
   }
 }
 
-export function saveShopListPrefs(sort: ShopSort, filters: ShopListFilters) {
+export function saveShopListPrefs({ sort, filters, group, price, score }: ListPreferences) {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ sort, filters }));
-  } catch { /* ignore */ }
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ sort, filters, group, price, score }));
+  } catch {
+    /* ignore */
+  }
 }
 
 export function loadSortAnchor(): SortAnchor | null {
@@ -80,6 +94,8 @@ export function loadSortAnchor(): SortAnchor | null {
     const parsed = JSON.parse(raw);
     if (typeof parsed.lng !== 'number' || typeof parsed.lat !== 'number') return null;
     if (!parsed.label || !parsed.source || !parsed.updatedAt) return null;
+    // Old distance anchors could point to a fictional shop.
+    if (parsed.source === 'shop' && parsed.shopId?.startsWith('guide-')) return null;
     return parsed as SortAnchor;
   } catch {
     return null;
@@ -93,7 +109,9 @@ export function saveSortAnchor(anchor: SortAnchor | null) {
     } else {
       localStorage.removeItem(ANCHOR_KEY);
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 }
 
 export function createAnchor(
@@ -135,6 +153,7 @@ function matchesSearch(shop: MergedShop, query: string): boolean {
   if (!q) return true;
   return (
     shop.name.toLowerCase().includes(q) ||
+    (shop.address ?? '').toLowerCase().includes(q) ||
     (shop.category && shop.category.toLowerCase().includes(q)) ||
     (shop.tags?.some((tag) => tag.toLowerCase().includes(q)) ?? false)
   );

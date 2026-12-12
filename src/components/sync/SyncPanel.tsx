@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
+import { useMounted } from '@/lib/use-mounted';
 import { pushLocalChanges } from '@/lib/sync/push';
 import { pullRemoteData } from '@/lib/sync/pull';
-import { getSavedSyncIdentity, type SyncIdentity } from '@/lib/sync/auth';
+import { getSavedSyncIdentity } from '@/lib/sync/auth';
 import { useAllChanges } from '@/lib/db';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import Button from '@/components/ui/Button';
@@ -12,8 +13,11 @@ import Badge from '@/components/ui/Badge';
 import Toast from '@/components/ui/Toast';
 
 export default function SyncPanel() {
-  const [identity, setIdentity] = useState<SyncIdentity>({ token: '', authorName: '' });
-  const [loaded, setLoaded] = useState(false);
+  return useMounted() ? <Controls /> : null;
+}
+
+function Controls() {
+  const [identity] = useState(getSavedSyncIdentity);
   const [isPushing, setIsPushing] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -22,14 +26,8 @@ export default function SyncPanel() {
   const pendingCount = changes?.filter((change) => change.status === 'pending').length ?? 0;
   const hasIdentity = Boolean(identity.token);
 
-  useEffect(() => {
-    setIdentity(getSavedSyncIdentity());
-    setLoaded(true);
-  }, []);
-
   function showMessage(type: 'success' | 'error', text: string) {
     setMessage({ type, text });
-    setTimeout(() => setMessage(null), 5000);
   }
 
   async function handlePush() {
@@ -47,6 +45,10 @@ export default function SyncPanel() {
 
     try {
       const result = await pushLocalChanges(identity.token, identity.authorName);
+      if (result.refreshFailed) {
+        showMessage('error', '推送成功，自动刷新失败，请重新拉取云端数据。');
+        return;
+      }
       showMessage(
         'success',
         result.autoApproved
@@ -89,7 +91,7 @@ export default function SyncPanel() {
     <Card className="overflow-hidden">
       <CardHeader
         title="同步控制"
-        description="使用本机保存的同步身份"
+        description="只共享店铺资料和点评"
         action={
           <Link
             href="/identity"
@@ -111,14 +113,17 @@ export default function SyncPanel() {
           </div>
         </div>
 
-        {loaded && !hasIdentity ? (
+        {!hasIdentity ? (
           <div className="rounded-[var(--radius-card)] border border-warning/30 bg-warning-muted p-4">
             <p className="text-sm font-medium text-foreground">未配置同步身份</p>
             <p className="mt-1 text-xs leading-5 text-muted">
-              先验证并保存 User Token，再进行拉取或推送。
+              输入邀请令牌后即可与朋友分享。未同步的草稿会保存在这个浏览器。
             </p>
-            <Link href="/identity" className="mt-3 inline-flex">
-              <Button size="sm">去设置身份</Button>
+            <Link
+              href="/identity"
+              className="mt-3 inline-flex rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover"
+            >
+              去设置身份
             </Link>
           </div>
         ) : (
@@ -131,7 +136,7 @@ export default function SyncPanel() {
               <Badge variant="success">已保存</Badge>
             </div>
             <div className="mt-3 flex items-center justify-between gap-3 text-xs">
-              <span className="text-muted">User Token</span>
+              <span className="text-muted">邀请令牌</span>
               <span className="font-mono text-foreground">
                 {identity.token ? `${identity.token.slice(0, 8)}...${identity.token.slice(-4)}` : '未配置'}
               </span>
@@ -152,7 +157,14 @@ export default function SyncPanel() {
               </>
             ) : (
               <>
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16" />
                 </svg>
                 拉取云端数据
@@ -162,7 +174,7 @@ export default function SyncPanel() {
           <Button
             variant="secondary"
             onClick={handlePush}
-            disabled={!hasIdentity || isPushing || isPulling}
+            disabled={!hasIdentity || isPushing || isPulling || !draftCount}
             className="h-11"
           >
             {isPushing ? (
@@ -172,7 +184,14 @@ export default function SyncPanel() {
               </>
             ) : (
               <>
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 21V9m0 0l-4 4m4-4l4 4M4 3h16" />
                 </svg>
                 推送本机变更

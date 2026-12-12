@@ -25,17 +25,13 @@ export default function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   return (
-    <Modal open={open} onClose={onCancel}>
+    <Modal open={open} onClose={onCancel} label={title}>
       <ModalHeader title={title} description={message} />
       <ModalFooter>
         <Button variant="secondary" className="flex-1" onClick={onCancel}>
           {cancelText}
         </Button>
-        <Button
-          variant={variant === 'danger' ? 'danger' : 'primary'}
-          className="flex-1"
-          onClick={onConfirm}
-        >
+        <Button variant={variant === 'danger' ? 'danger' : 'primary'} className="flex-1" onClick={onConfirm}>
           {confirmText}
         </Button>
       </ModalFooter>

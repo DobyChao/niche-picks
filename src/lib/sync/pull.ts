@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import type { ServerShop, ServerReview, PendingSync } from '@/lib/types';
 import { bearerAuthHeaders, getSavedSyncIdentity } from '@/lib/sync/auth';
 
 export type AutoPullResult =
@@ -7,10 +8,9 @@ export type AutoPullResult =
   | { status: 'error'; error: string };
 
 export async function pullRemoteData(userToken: string) {
-  const res = await fetch(
-    '/api/sync/pull?since=1970-01-01T00:00:00Z',
-    { headers: bearerAuthHeaders(userToken) },
-  );
+  const res = await fetch('/api/sync/pull?since=1970-01-01T00:00:00Z', {
+    headers: bearerAuthHeaders(userToken),
+  });
 
   const data = await res.json().catch(() => ({}));
 
@@ -18,49 +18,46 @@ export async function pullRemoteData(userToken: string) {
     throw new Error(data?.error || `拉取失败 (HTTP ${res.status})`);
   }
 
-  const { shops = [], reviews = [], syncStatuses = [] } = data;
-
-  // 1. 全量覆盖桶 A
-  await db.transaction('rw', [db.localShops, db.localReviews], async () => {
-    await db.localShops.clear();
-    for (const shop of shops) {
-      await db.localShops.put({
-        ...shop,
-        tags: typeof shop.tags === 'string' ? JSON.parse(shop.tags) : shop.tags,
-        photos: typeof shop.photos === 'string' ? JSON.parse(shop.photos) : (shop.photos || []),
-        isDeleted: !!shop.isDeleted,
-      });
-    }
-
-    await db.localReviews.clear();
-    for (const review of reviews) {
-      await db.localReviews.put({
-        ...review,
-        tags: typeof review.tags === 'string' ? JSON.parse(review.tags) : review.tags,
-        isDeleted: !!review.isDeleted,
-      });
-    }
-  });
-
-  // 2. GC 桶 B：删除已 approved/rejected 批次的记录
-  const batchStatusMap = new Map<string, string>();
-  for (const batch of syncStatuses || []) {
-    batchStatusMap.set(batch.syncId, batch.status);
+  if (!Array.isArray(data?.shops) || !Array.isArray(data?.reviews) || !Array.isArray(data?.syncStatuses)) {
+    throw new Error('同步数据不完整，本机数据未更改');
   }
-
-  await db.transaction('rw', [db.shopChanges, db.reviewChanges], async () => {
-    const allShopChanges = await db.shopChanges.toArray();
-    const allReviewChanges = await db.reviewChanges.toArray();
-
-    for (const c of allShopChanges) {
-      if (c.syncId && batchStatusMap.get(c.syncId) !== 'pending') {
-        await db.shopChanges.delete(c.id);
-      }
-    }
-    for (const c of allReviewChanges) {
-      if (c.syncId && batchStatusMap.get(c.syncId) !== 'pending') {
-        await db.reviewChanges.delete(c.id);
-      }
+  const {
+    shops,
+    reviews,
+    syncStatuses,
+  }: {
+    shops: ServerShop[];
+    reviews: ServerReview[];
+    syncStatuses: Pick<PendingSync, 'syncId' | 'status'>[];
+  } = data;
+  const list = (value: unknown): string[] => {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(parsed) ? parsed : [];
+  };
+  const resolved = syncStatuses
+    .filter((s) => s.status === 'approved' || s.status === 'rejected')
+    .map((s) => s.syncId);
+  // Update the shared clone and resolve only acknowledged changes in one transaction.
+  await db.transaction('rw', [db.localShops, db.localReviews, db.shopChanges, db.reviewChanges], async () => {
+    await db.localShops.clear();
+    await db.localReviews.clear();
+    await db.localShops.bulkPut(
+      shops.map((s) => ({ ...s, tags: list(s.tags), photos: list(s.photos), isDeleted: !!s.isDeleted })),
+    );
+    await db.localReviews.bulkPut(
+      reviews.map((r) => ({ ...r, tags: list(r.tags), isDeleted: !!r.isDeleted })),
+    );
+    if (resolved.length) {
+      await db.shopChanges
+        .where('syncId')
+        .anyOf(resolved)
+        .and((c) => c.status === 'pending')
+        .delete();
+      await db.reviewChanges
+        .where('syncId')
+        .anyOf(resolved)
+        .and((c) => c.status === 'pending')
+        .delete();
     }
   });
 

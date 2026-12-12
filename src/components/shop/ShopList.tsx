@@ -1,383 +1,441 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useMergedShops } from '@/lib/db';
-import ShopCard from './ShopCard';
-import EmptyState from '@/components/ui/EmptyState';
-import Badge from '@/components/ui/Badge';
-import type { MergedShop } from '@/lib/types';
-import { getCategoryColor } from '@/lib/utils';
-import { cn } from '@/lib/cn';
+import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import {
-  type ShopSort,
-  type ShopListFilters,
+  ArrowDownWideNarrow,
+  Check,
+  ChevronDown,
+  Ellipsis,
+  Flag,
+  Footprints,
+  Heart,
+  Search,
+  SlidersHorizontal,
+  Store,
+  X,
+} from 'lucide-react';
+import { cn } from '@/lib/cn';
+import type { MergedShop, SyncBadge } from '@/lib/types';
+import { type Query, initialQuery } from '@/lib/discovery';
+import {
+  type ShopListDisplayItem,
   type SortAnchor,
-  DEFAULT_FILTERS,
-  SORT_LABELS,
-  loadShopListPrefs,
-  saveShopListPrefs,
+  type ShopSort,
+  type ReviewFilter,
   countActiveFilters,
-  extractCategories,
-  applyShopListQuery,
 } from '@/lib/shop-list-prefs';
+import type { PersonalPlace } from '@/lib/personal';
+import type { View } from '@/lib/guide';
+import QuickSyncButtons, { type QuickSyncProps } from '@/components/sync/QuickSyncButtons';
+import Modal from '@/components/ui/Modal';
+import Button from '@/components/ui/Button';
+import ShopCard from './ShopCard';
 
-function ActiveFilterChip({ label, onClear }: { label: string; onClear: () => void }) {
+const groups = [
+  ['全部', ''],
+  ['美食', 'restaurant'],
+  ['咖啡', 'coffee'],
+  ['甜品', 'cake'],
+  ['酒吧', 'bar'],
+];
+const titles = { discover: '发现好店', favorites: '我的收藏', visited: '探店足迹' };
+
+interface Props {
+  items: ShopListDisplayItem[];
+  quickSync: QuickSyncProps;
+  query: Query;
+  onQuery: (query: Query) => void;
+  view: View;
+  area: boolean;
+  categories: string[];
+  onReset: () => void;
+  onShopClick: (shop: MergedShop) => void;
+  onFavorite: (shop: MergedShop) => void;
+  onHover: (id?: string) => void;
+  hoveredId?: string;
+  anchor: SortAnchor | null;
+  clearAnchor: () => void;
+  origin?: string;
+  onAdd: () => void;
+  personal?: Map<string, PersonalPlace>;
+  onExplore: () => void;
+}
+
+function Choices({
+  title,
+  value,
+  options,
+  onChange,
+}: {
+  title: string;
+  value: string;
+  options: [string, string][];
+  onChange: (value: string) => void;
+}) {
   return (
-    <span className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-primary-muted/60 text-primary border border-primary/20">
-      <span className="truncate max-w-[160px]">{label}</span>
-      <button
-        type="button"
-        onClick={onClear}
-        className="shrink-0 w-4 h-4 flex items-center justify-center rounded-full hover:bg-primary/20"
-        aria-label={`清除 ${label}`}
-      >
-        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
-        </svg>
-      </button>
-    </span>
+    <fieldset>
+      <legend className="text-sm font-semibold mb-2.5">{title}</legend>
+      <div className="flex flex-wrap gap-2">
+        {options.map(([id, label]) => (
+          <button
+            key={id}
+            aria-pressed={value === id}
+            onClick={() => onChange(id)}
+            className={cn(
+              'text-sm py-2 px-3.5 rounded-xl transition-colors',
+              value === id
+                ? 'text-primary-hover bg-primary-muted font-semibold'
+                : 'bg-background text-[#595a57] hover:bg-[#efefec]',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
-interface ShopListProps {
-  onShopClick?: (shop: MergedShop) => void;
-  selectedShopId?: string | null;
-  sortAnchor: SortAnchor | null;
+function Filters({
+  query,
+  categories,
+  onSubmit,
+  onClose,
+}: {
+  query: Query;
+  categories: string[];
+  onSubmit: (query: Query) => void;
+  onClose: () => void;
+}) {
+  const [next, setNext] = useState(query);
+  const filter = next.filters;
+  return (
+    <Modal open maxWidth="md" onClose={onClose} label="筛选店铺">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-border sticky top-0 bg-white z-10">
+        <h2 className="text-lg font-bold">筛选店铺</h2>
+        <button className="round-tool" aria-label="关闭筛选" onClick={onClose}>
+          <X size={19} />
+        </button>
+      </div>
+      <div className="space-y-5 p-6">
+        <Choices
+          title="店铺分类"
+          options={categoryOptions(categories)}
+          value={filter.category || next.group}
+          onChange={(v) => setNext({ ...next, group: '', filters: { ...filter, category: v || null } })}
+        />
+        <Choices
+          title="评分"
+          options={[
+            ['0', '不限'],
+            ['4', '4 分以上'],
+            ['4.5', '4.5 分以上'],
+            ['4.8', '4.8 分以上'],
+          ]}
+          value={String(next.score)}
+          onChange={(v) => setNext({ ...next, score: +v })}
+        />
+        <Choices
+          title="人均消费"
+          options={[
+            ['0', '不限'],
+            ['30', '¥30 以内'],
+            ['50', '¥50 以内'],
+            ['100', '¥100 以内'],
+          ]}
+          value={String(next.price)}
+          onChange={(v) => setNext({ ...next, price: +v })}
+        />
+        <Choices
+          title="点评"
+          options={[
+            ['', '不限'],
+            ['has', '已有点评'],
+            ['none', '暂无点评'],
+          ]}
+          value={filter.hasReviews || ''}
+          onChange={(v) =>
+            setNext({ ...next, filters: { ...filter, hasReviews: (v || null) as ReviewFilter } })
+          }
+        />
+        <Choices
+          title="同步状态"
+          options={[
+            ['', '不限'],
+            ['draft', '草稿'],
+            ['pending', '待审核'],
+            ['synced', '已同步'],
+          ]}
+          value={filter.syncBadge || ''}
+          onChange={(v) =>
+            setNext({ ...next, filters: { ...filter, syncBadge: (v || null) as SyncBadge | null } })
+          }
+        />
+      </div>
+      <div className="flex gap-3 px-6 pb-5 pt-3 sticky bottom-0 bg-white">
+        <Button
+          variant="secondary"
+          onClick={() => setNext({ ...initialQuery, text: query.text, sort: query.sort })}
+        >
+          重置
+        </Button>
+        <Button className="flex-1" onClick={() => onSubmit(next)}>
+          查看结果
+        </Button>
+      </div>
+    </Modal>
+  );
 }
 
-const SYNC_FILTER_OPTIONS: { value: ShopListFilters['syncBadge']; label: string }[] = [
-  { value: null, label: '全部状态' },
-  { value: 'draft', label: '未提交' },
-  { value: 'pending', label: '同步中' },
-  { value: 'synced', label: '已同步' },
-];
-
-const REVIEW_FILTER_OPTIONS: { value: ShopListFilters['hasReviews']; label: string }[] = [
-  { value: null, label: '全部点评' },
-  { value: 'has', label: '有点评' },
-  { value: 'none', label: '无点评' },
-];
+function categoryOptions(categories: string[]): [string, string][] {
+  return [['', '全部'], ...categories.map((name): [string, string] => [name, name])];
+}
 
 export default function ShopList({
+  items,
+  quickSync,
+  query,
+  onQuery,
+  view,
+  area,
+  categories,
+  onReset,
   onShopClick,
-  selectedShopId,
-  sortAnchor,
-}: ShopListProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sort, setSort] = useState<ShopSort>('updated');
-  const [filters, setFilters] = useState<ShopListFilters>(DEFAULT_FILTERS);
-  const [showExtraFilters, setShowExtraFilters] = useState(false);
-  const [showSortPicker, setShowSortPicker] = useState(false);
-  const [prefsLoaded, setPrefsLoaded] = useState(false);
-
-  const shops = useMergedShops();
-
-  // localStorage isn't available during SSR, so prefs must be loaded after mount to
-  // avoid a hydration mismatch (server always renders the defaults). This is a
-  // synchronization-with-an-external-system effect, not derived state, so the
-  // setState-in-effect lint rule doesn't apply cleanly here.
-  useEffect(() => {
-    const prefs = loadShopListPrefs();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSort(prefs.sort);
-    setFilters(prefs.filters);
-    setPrefsLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    if (!prefsLoaded) return;
-    saveShopListPrefs(sort, filters);
-  }, [sort, filters, prefsLoaded]);
-
-  // Auto-open the sort popover whenever we land on "distance" sort without an anchor
-  // (e.g. on mount from a saved pref, or the anchor gets cleared while it's active).
-  // Adjusted during render (React's "adjusting state when a prop changes" pattern)
-  // instead of an effect, since this is derived from sort/sortAnchor, not an
-  // external-system sync.
-  const anchorPromptKey = `${sort}:${sortAnchor ? '1' : '0'}`;
-  const [lastAnchorPromptKey, setLastAnchorPromptKey] = useState(anchorPromptKey);
-  if (anchorPromptKey !== lastAnchorPromptKey) {
-    setLastAnchorPromptKey(anchorPromptKey);
-    if (sort === 'distance' && !sortAnchor) {
-      setShowSortPicker(true);
-    }
-  }
-
-  const categories = useMemo(() => extractCategories(shops ?? []), [shops]);
-
-  const displayItems = useMemo(() => {
-    if (!shops) return undefined;
-    return applyShopListQuery(shops, searchQuery, sort, filters, sortAnchor);
-  }, [shops, searchQuery, sort, filters, sortAnchor]);
-
-  const activeFilterCount = countActiveFilters(filters);
-  const hasActiveQuery = !!searchQuery.trim() || activeFilterCount > 0 || sort !== 'updated';
-
-  const updateFilters = useCallback((patch: Partial<ShopListFilters>) => {
-    setFilters((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  const clearAll = useCallback(() => {
-    setSearchQuery('');
-    setSort('updated');
-    setFilters(DEFAULT_FILTERS);
-    setShowExtraFilters(false);
-    setShowSortPicker(false);
-  }, []);
-
-  const handleSortChange = (next: ShopSort) => {
-    setSort(next);
-    if (next === 'distance' && !sortAnchor) {
-      setShowSortPicker(true);
-    }
+  onFavorite,
+  onHover,
+  hoveredId,
+  anchor,
+  clearAnchor,
+  origin,
+  onAdd,
+  personal,
+  onExplore,
+}: Props) {
+  const [menu, setMenu] = useState<'sort' | 'filters' | 'more' | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const count = countActiveFilters(query.filters) + Number(query.score > 0) + Number(query.price > 0);
+  const filterLabel = count ? `筛选 (${count})` : '筛选';
+  const filtered = !!(query.text || query.group || count || area);
+  const sortLabels: Record<ShopSort, string> = {
+    updated: view === 'favorites' ? '最近收藏' : view === 'visited' ? '最近到访' : '最近更新',
+    distance: '距离最近',
+    rating: '评分最高',
+    created: '最近添加',
+    name: '名称 A-Z',
   };
+  useEffect(() => {
+    const outside = (e: PointerEvent) => {
+      if (!controls.current?.contains(e.target as Node) && menu !== 'filters') setMenu(null);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (e.key === '/' && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        search.current?.focus();
+      }
+      if (e.key === 'Escape') setMenu(null);
+    };
+    document.addEventListener('keydown', key);
+    document.addEventListener('pointerdown', outside);
+    return () => {
+      document.removeEventListener('keydown', key);
+      document.removeEventListener('pointerdown', outside);
+    };
+  }, [menu]);
+  useEffect(() => {
+    scroll.current?.scrollTo(0, 0);
+  }, [query, view, area]);
 
-  const chipClass = (active: boolean) =>
-    cn(
-      'shrink-0 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors',
-      active
-        ? 'bg-primary text-white border-primary'
-        : 'bg-background text-muted border-border hover:border-primary/40 hover:text-foreground',
-    );
-
+  function change(patch: Partial<Query>) {
+    setMenu(null);
+    onQuery({ ...query, ...patch });
+  }
+  const icon = view === 'favorites' ? <Heart /> : view === 'visited' ? <Footprints /> : <Store />;
   return (
     <>
-      <div className="sticky top-0 z-10 bg-surface border-b border-border">
-        <div className="px-4 pt-3 pb-2 flex items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <svg
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-            <input
-              type="text"
-              placeholder="搜索店铺名称、分类或标签..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-3 py-2.5 border border-border rounded-[var(--radius-button)] text-sm
-                         focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50
-                         placeholder:text-muted/70 bg-background text-foreground"
-            />
-            {searchQuery && (
+      <div className="list-controls" ref={controls}>
+        <div className="list-search">
+          <Search size={20} strokeWidth={2} />
+          <input
+            ref={search}
+            placeholder="搜索店铺、地址或标签"
+            aria-label="搜索店铺、地址或标签"
+            value={query.text}
+            onChange={(e) => change({ text: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') change({ text: '' });
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && items.length === 1)
+                onShopClick(items[0].shop);
+            }}
+          />
+          {query.text ? (
+            <button className="round-tool" aria-label="清空搜索" onClick={() => change({ text: '' })}>
+              <X size={17} />
+            </button>
+          ) : (
+            <kbd>/</kbd>
+          )}
+        </div>
+        <div className="categories">
+          {groups.map(([label, art]) => {
+            const group = art ? label : '';
+            const selected = query.filters.category
+              ? query.filters.category === group
+              : query.group === group;
+            return (
               <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
-                aria-label="清除搜索"
+                key={label}
+                className="category"
+                aria-pressed={selected}
+                onClick={() =>
+                  change({ group: selected ? '' : group, filters: { ...query.filters, category: null } })
+                }
               >
-                ✕
+                {art && (
+                  <Image unoptimized width={22} height={22} src={'/guide/' + art + '-pin.webp'} alt="" />
+                )}
+                {label}
               </button>
-            )}
-          </div>
-
-          {/* Sort toggle button → opens sort popover */}
+            );
+          })}
           <button
-            type="button"
-            onClick={() => { setShowSortPicker((v) => !v); setShowExtraFilters(false); }}
-            className={cn(
-              'shrink-0 w-10 h-10 flex items-center justify-center border rounded-[var(--radius-button)] transition-colors relative',
-              sort !== 'updated' || showSortPicker
-                ? 'border-primary/40 bg-primary-muted/50 text-primary'
-                : 'border-border text-muted hover:text-foreground',
-            )}
-            aria-label="排序"
-            title={SORT_LABELS[sort]}
+            className="category more"
+            aria-label="更多分类"
+            aria-expanded={menu === 'more'}
+            onClick={() => setMenu(menu === 'more' ? null : 'more')}
           >
-            <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" />
-            </svg>
-          </button>
-
-          {/* Filter toggle button → opens filter popover (incl. categories) */}
-          <button
-            type="button"
-            onClick={() => { setShowExtraFilters((v) => !v); setShowSortPicker(false); }}
-            className={cn(
-              'shrink-0 w-10 h-10 flex items-center justify-center border rounded-[var(--radius-button)] transition-colors relative',
-              showExtraFilters || activeFilterCount > 0
-                ? 'border-primary/40 bg-primary-muted/50 text-primary'
-                : 'border-border text-muted hover:text-foreground',
-            )}
-            aria-label="筛选"
-          >
-            <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 3v-4.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
-            </svg>
-            {activeFilterCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-primary text-white text-[10px] font-medium rounded-full flex items-center justify-center">
-                {activeFilterCount}
-              </span>
-            )}
+            <Ellipsis size={19} />
           </button>
         </div>
-
-        {/* Active filter summary chips (compact, wraps) */}
-        {(filters.category || filters.syncBadge || filters.hasReviews || sortAnchor) && (
-          <div className="px-4 pb-2 flex flex-wrap gap-1.5">
-            {filters.category && (
-              <ActiveFilterChip label={`分类：${filters.category}`} onClear={() => updateFilters({ category: null })} />
-            )}
-            {filters.syncBadge && (
-              <ActiveFilterChip label={SYNC_FILTER_OPTIONS.find((o) => o.value === filters.syncBadge)?.label ?? '状态'} onClear={() => updateFilters({ syncBadge: null })} />
-            )}
-            {filters.hasReviews && (
-              <ActiveFilterChip label={REVIEW_FILTER_OPTIONS.find((o) => o.value === filters.hasReviews)?.label ?? '点评'} onClear={() => updateFilters({ hasReviews: null })} />
-            )}
-            {sortAnchor && sort === 'distance' && (
-              <Badge variant="primary" className="truncate max-w-[160px]">锚点：{sortAnchor.label}</Badge>
-            )}
+        {menu === 'more' && (
+          <div className="float-panel category-menu">
+            <Choices
+              title="全部分类"
+              options={categoryOptions(categories)}
+              value={query.filters.category || query.group}
+              onChange={(v) => change({ group: '', filters: { ...query.filters, category: v || null } })}
+            />
           </div>
         )}
-
-        {/* Sort popover */}
-        {showSortPicker && (
-          <div className="px-4 pb-2 border-t border-border/60 pt-2">
-            <div className="flex flex-wrap gap-1.5">
-              {(Object.keys(SORT_LABELS) as ShopSort[]).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => handleSortChange(key)}
-                  className={chipClass(sort === key)}
-                >
-                  {SORT_LABELS[key]}
-                </button>
-              ))}
-            </div>
-            {sort === 'distance' && (
-              <div className="mt-2 text-xs">
-                {sortAnchor ? (
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-muted shrink-0">距离锚点</span>
-                    <Badge variant="primary" className="truncate max-w-[140px]">{sortAnchor.label}</Badge>
-                    <span className="text-muted/70 tabular-nums">
-                      {sortAnchor.lng.toFixed(4)}, {sortAnchor.lat.toFixed(4)}
-                    </span>
-                    <span className="text-muted/70">在地图右下角按钮可修改</span>
-                  </div>
-                ) : (
-                  <p className="text-muted">
-                    距离排序需要先设置锚点 — 点击地图右下角的
-                    <span className="inline-flex items-center px-1 text-primary">⚑</span>
-                    按钮设置
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Filter popover */}
-        {showExtraFilters && (
-          <div className="px-4 pb-2 space-y-2 border-t border-border/60 pt-2">
-            {categories.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => updateFilters({ category: null })}
-                  className={chipClass(!filters.category)}
-                >
-                  全部分类
-                </button>
-                {categories.map((cat) => (
+        <div className="list-heading">
+          <h1>
+            {query.text ? '搜索结果' : titles[view]}
+            <small>{items.length}</small>
+          </h1>
+          <QuickSyncButtons {...quickSync} compact />
+          <div className="relative flex items-center">
+            <button
+              className="list-sort"
+              aria-label={sortLabels[query.sort]}
+              onClick={() => setMenu(menu === 'sort' ? null : 'sort')}
+              aria-expanded={menu === 'sort'}
+            >
+              <span>{sortLabels[query.sort]}</span>
+              <ChevronDown className="sort-chevron" size={15} />
+              <ArrowDownWideNarrow className="sort-icon" size={17} />
+            </button>
+            {menu === 'sort' && (
+              <div className="float-panel sort-menu">
+                {(Object.keys(sortLabels) as ShopSort[]).map((sort) => (
                   <button
-                    key={cat}
-                    type="button"
-                    onClick={() => updateFilters({ category: filters.category === cat ? null : cat })}
-                    className={chipClass(filters.category === cat)}
-                    style={filters.category === cat ? undefined : { borderColor: `${getCategoryColor(cat)}55` }}
+                    key={sort}
+                    className="menu-item"
+                    aria-pressed={query.sort === sort}
+                    onClick={() => change({ sort })}
                   >
-                    {cat}
+                    {sortLabels[sort]}
+                    {sort === query.sort && <Check size={15} className="ml-auto" />}
                   </button>
                 ))}
               </div>
             )}
-            <div className="flex flex-wrap gap-1.5">
-              {SYNC_FILTER_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
-                  type="button"
-                  onClick={() => updateFilters({ syncBadge: opt.value })}
-                  className={chipClass(filters.syncBadge === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {REVIEW_FILTER_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
-                  type="button"
-                  onClick={() => updateFilters({ hasReviews: opt.value })}
-                  className={chipClass(filters.hasReviews === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <i />
+            <button
+              className={cn('list-sort list-filter', !!count && 'text-primary')}
+              aria-label={filterLabel}
+              onClick={() => setMenu('filters')}
+            >
+              <SlidersHorizontal size={16} />
+              <span>{filterLabel}</span>
+            </button>
           </div>
-        )}
-
-        {sort === 'distance' && !showSortPicker && !sortAnchor && (
-          <div className="px-4 pb-2 border-t border-border/60 pt-2 flex items-center text-xs text-muted">
-            距离排序需要先在地图右下角设置锚点
-          </div>
-        )}
-
-        {displayItems && (
-          <div className="px-4 pb-3 pt-1 flex items-center justify-between text-xs text-muted border-t border-border/60">
-            <span>共 {displayItems.length} 家{hasActiveQuery ? '（已筛选）' : ''}</span>
-            {hasActiveQuery && (
-              <button type="button" onClick={clearAll} className="text-primary hover:underline">
-                重置
+        </div>
+        {(anchor || area || !!count) && (
+          <div className="flex items-center gap-2 text-xs pb-3">
+            {anchor && (
+              <button
+                className="flex items-center gap-1 truncate bg-background px-2 py-1 rounded-md"
+                onClick={clearAnchor}
+              >
+                <Flag size={12} />
+                <span className="truncate">{anchor.label}</span>
+                <X size={13} />
+              </button>
+            )}
+            {area && <span>当前地图范围</span>}
+            {query.filters.category && (
+              <span className="truncate text-primary">{query.filters.category}</span>
+            )}
+            {(area || !!count) && (
+              <button onClick={onReset} className="ml-auto text-primary-hover whitespace-nowrap">
+                清空筛选
               </button>
             )}
           </div>
         )}
       </div>
-
-      <div className="px-4 pt-3 pb-4 space-y-3">
-        {shops === undefined || displayItems === undefined ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-2 border-primary border-t-transparent" />
-            <span className="ml-3 text-muted text-sm">加载中...</span>
-          </div>
-        ) : displayItems.length === 0 ? (
-          <EmptyState
-            icon={
-              <svg className="w-16 h-16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1.5}
-                  d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"
-                />
-              </svg>
-            }
-            title={shops.length === 0 ? '还没有店铺' : '没有匹配的店铺'}
-            description={shops.length === 0 ? '点击添加按钮创建第一个店铺吧' : '试试调整搜索或筛选条件'}
-            action={hasActiveQuery ? (
-              <button type="button" onClick={clearAll} className="text-sm text-primary hover:underline">
-                清除筛选
-              </button>
-            ) : undefined}
+      <div className="list-scroll scrollbar-none" ref={scroll}>
+        {items.map(({ shop, distanceMeters }) => (
+          <ShopCard
+            key={shop.id}
+            shop={shop}
+            personal={personal?.get(shop.id)}
+            distance={distanceMeters}
+            origin={origin}
+            active={shop.id === hoveredId}
+            onOpen={() => onShopClick(shop)}
+            onToggle={() => onFavorite(shop)}
+            onHover={(active) => onHover(active ? shop.id : undefined)}
           />
-        ) : (
-          displayItems.map(({ shop, distanceMeters }) => (
-            <ShopCard
-              key={shop.id}
-              shop={shop}
-              selected={selectedShopId === shop.id}
-              distanceMeters={sort === 'distance' && sortAnchor ? distanceMeters : null}
-              onClick={onShopClick ? () => onShopClick(shop) : undefined}
-            />
-          ))
+        ))}
+        {!items.length && (
+          <div className="flex flex-col p-6 text-center items-center justify-center min-h-[75%]">
+            <span className="rounded-full bg-primary-muted p-4 text-primary mb-3">
+              {filtered ? <Search /> : icon}
+            </span>
+            <h2 className="font-bold">
+              {filtered
+                ? '没有找到匹配的店铺'
+                : view === 'favorites'
+                  ? '还没有收藏'
+                  : view === 'visited'
+                    ? '还没有探店足迹'
+                    : '还没有店铺'}
+            </h2>
+            <p className="text-sm text-muted mt-2 mb-5">
+              {filtered
+                ? '换个关键词，或试试其他筛选条件'
+                : view === 'favorites'
+                  ? '点店名旁的爱心，把喜欢的店留在这里'
+                  : view === 'visited'
+                    ? '在店铺里标记「去过」或写一条点评'
+                    : '点地图选址，记录第一家小店'}
+            </p>
+            <Button
+              variant="secondary"
+              onClick={filtered ? onReset : view === 'discover' ? onAdd : onExplore}
+            >
+              {filtered ? '重置搜索和筛选' : view === 'discover' ? '添加第一家店' : '去探索'}
+            </Button>
+          </div>
         )}
       </div>
+      {menu === 'filters' && (
+        <Filters query={query} categories={categories} onClose={() => setMenu(null)} onSubmit={change} />
+      )}
     </>
   );
 }

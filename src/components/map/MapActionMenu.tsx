@@ -1,119 +1,114 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { cn } from '@/lib/cn';
+import { useEffect, useState } from 'react';
+import { Check, Flag, MapPin, Plus, Radar, X } from 'lucide-react';
+import type { MergedShop } from '@/lib/types';
+import { isLocated, type Position, type Place, type Size } from '@/lib/map-data';
+import { formatDistance, haversineDistance } from '@/lib/geo';
+import { addressOf } from '@/lib/amap';
 
-interface NearbyShop {
-  id: string;
-  name: string;
-  address: string;
-  distance: number;
-}
-
-interface MapActionMenuProps {
-  x: number;
-  y: number;
-  lng: number;
-  lat: number;
-  address: string;
-  addressLoading: boolean;
-  onAddShop: (data: { lng: number; lat: number; address: string }) => void;
+export default function MapActionMenu({
+  place,
+  position,
+  size,
+  shops,
+  picking,
+  onAdd,
+  onClose,
+  onAnchor,
+  onSelect,
+}: {
+  place: Place;
+  position: Position;
+  size: Size;
+  shops: MergedShop[];
+  picking: boolean;
+  onAdd: (place: Place) => void;
   onClose: () => void;
-  nearbyShops?: NearbyShop[];
-  onShopSelect?: (shopId: string) => void;
-  mode?: 'add' | 'repick';
-}
-
-export default function MapActionMenu({ x, y, lng, lat, address, addressLoading, onAddShop, onClose, nearbyShops, onShopSelect, mode = 'add' }: MapActionMenuProps) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [showNearby, setShowNearby] = useState(false);
-
+  onAnchor: () => void;
+  onSelect: (shop: MergedShop) => void;
+}) {
+  const [nearby, setNearby] = useState(false);
+  const [address, setAddress] = useState(place.address);
+  const { x, y } = position;
+  const width = Math.min(264, size.width - 24);
+  const left = Math.max(
+    12,
+    Math.min(size.width - width - 12, x + width + 18 > size.width ? x - width - 12 : x + 12),
+  );
+  const top = Math.min(Math.max(10, y - 75), Math.max(10, size.height - (nearby ? 315 : 190)));
   useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) onClose();
-    }
-    const timer = setTimeout(() => document.addEventListener('mousedown', handleClick), 0);
+    if (place.name) return;
+    let active = true;
+    addressOf(place)
+      .then((result) => {
+        if (active && result?.address) setAddress(result.address);
+      })
+      .catch(() => {});
     return () => {
-      clearTimeout(timer);
-      document.removeEventListener('mousedown', handleClick);
+      active = false;
     };
-  }, [onClose]);
-
-  const handleAddShop = useCallback(() => {
-    onAddShop({ lng, lat, address });
-  }, [lng, lat, address, onAddShop]);
-
-  const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
-  let left: number;
-  let top = y + 10;
-  if (isMobile) {
-    left = 16;
-  } else {
-    const menuWidth = 200;
-    left = x + 10;
-    if (left + menuWidth > window.innerWidth!) left = x - menuWidth - 10;
-  }
-  if (typeof window !== 'undefined') {
-    if (top + 300 > window.innerHeight) top = y - 300;
-    if (top < 0) top = 10;
-  }
-
-  const isRepick = mode === 'repick';
-  const hasNearby = !isRepick && nearbyShops && nearbyShops.length > 0;
-
-  const menuItemClass = (enabled = true) =>
-    cn(
-      'w-full text-left px-4 py-2 text-sm transition-colors',
-      enabled ? 'text-foreground hover:bg-primary-muted/50 hover:text-primary' : 'text-muted cursor-default',
-    );
-
+  }, [place]);
+  const close = shops
+    .filter(isLocated)
+    .map((shop) => ({
+      shop,
+      distance: haversineDistance(place.lng, place.lat, shop.lng, shop.lat),
+    }))
+    .filter((p) => p.distance < 1500)
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 5);
   return (
-    <div
-      ref={menuRef}
-      className="absolute bg-surface/95 backdrop-blur-md rounded-[var(--radius-card)] shadow-[var(--shadow-elevated)] border border-border py-2 z-20 sm:min-w-[180px] sm:max-w-[220px] max-h-[70vh] overflow-y-auto"
-      style={{ left, top, ...(isMobile ? { width: 'calc(100vw - 32px)' } : {}) }}
-    >
-      <button onClick={handleAddShop} className={menuItemClass()}>
-        {isRepick ? '确认选取此位置' : '在这里添加店铺'}
-      </button>
-      {!isRepick && (
-        <button onClick={() => setShowNearby(!showNearby)} className={menuItemClass(!!hasNearby)}>
-          显示附近店铺
-        </button>
-      )}
-      {showNearby && (
-        <div className="border-t border-border mt-1 pt-1">
-          {hasNearby ? (
-            <div className="space-y-0.5">
-              {nearbyShops!.map((shop) => (
-                <button
-                  key={shop.id}
-                  onClick={() => onShopSelect?.(shop.id)}
-                  className="w-full text-left px-4 py-1.5 hover:bg-primary-muted/40 transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm text-foreground truncate">{shop.name}</span>
-                    <span className="text-xs text-muted flex-shrink-0">
-                      {shop.distance < 1000 ? `${Math.round(shop.distance)}m` : `${(shop.distance / 1000).toFixed(1)}km`}
-                    </span>
-                  </div>
-                  {shop.address && <p className="text-xs text-muted truncate">{shop.address}</p>}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="px-4 py-2 text-xs text-muted">附近没有已记录的店铺</p>
-          )}
+    <>
+      <MapPin
+        size={32}
+        strokeWidth={1.5}
+        className="absolute pointer-events-none text-white fill-primary drop-shadow-md"
+        style={{ left: x - 16, top: y - 32 }}
+      />
+      <div
+        className="absolute z-30 float-panel overflow-y-auto"
+        style={{ left, top, width, maxHeight: size.height - top - 10 }}
+      >
+        <div className="flex items-center gap-1 pl-3 border-b border-border py-1 mb-1">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{place.name || address || '已选位置'}</p>
+            <p className="truncate text-xs text-muted">
+              {(place.name && address) || place.lng.toFixed(5) + ', ' + place.lat.toFixed(5)}
+            </p>
+          </div>
+          <button className="round-tool" onClick={onClose} aria-label="关闭位置菜单">
+            <X size={16} />
+          </button>
         </div>
-      )}
-      {address && (
-        <p className="px-4 pt-2 text-xs text-muted border-t border-border mt-1 truncate" title={address}>
-          {address}
-        </p>
-      )}
-      {addressLoading && !address && (
-        <p className="px-4 pt-2 text-xs text-muted border-t border-border mt-1">正在获取地址...</p>
-      )}
-    </div>
+        <button className="menu-item text-primary font-semibold" onClick={() => onAdd({ ...place, address })}>
+          {picking ? <Check size={17} /> : <Plus size={17} />}
+          {picking ? '确认选取此位置' : '在这里添加店铺'}
+        </button>
+        {!picking && (
+          <>
+            <button className="menu-item" onClick={onAnchor}>
+              <Flag size={17} />
+              设为距离起点
+            </button>
+            <button className="menu-item" aria-expanded={nearby} onClick={() => setNearby(!nearby)}>
+              <Radar size={17} />
+              显示附近店铺
+            </button>
+            {nearby &&
+              (!close.length ? (
+                <p className="text-xs text-muted px-3 py-2">1.5 公里内还没有店铺</p>
+              ) : (
+                close.map(({ shop, distance }) => (
+                  <button key={shop.id} className="menu-item" onClick={() => onSelect(shop)}>
+                    <span className="truncate">{shop.name}</span>
+                    <span className="text-xs text-muted ml-auto">{formatDistance(distance)}</span>
+                  </button>
+                ))
+              ))}
+          </>
+        )}
+      </div>
+    </>
   );
 }

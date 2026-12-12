@@ -1,7 +1,6 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
-import type { PendingSync } from '@/lib/types';
 import { isProductionServer, resolveDbPath } from './db-path';
 
 const DB_PATH = resolveDbPath();

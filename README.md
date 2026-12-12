@@ -1,79 +1,85 @@
 # 小众点评
 
-Private shop review app — discover and share good shops with your team via a location-based map.
+一张可以和朋友一起维护的好店地图。先把喜欢的店收藏起来，到店后记下花费和感受。店铺和点评可以通过审批共享，收藏、足迹和封面只留在当前浏览器。
 
-## Tech Stack
+## 本地运行
 
-- **Next.js 16** (App Router, React 19, TypeScript)
-- **Tailwind CSS v4**
-- **Dexie** (IndexedDB) — offline-first client DB
-- **better-sqlite3** — server DB (SQLite, WAL mode)
-- **AMap JS API 2.0** (高德地图) — map, POI search, geocoding
-- **Playwright** — E2E testing
-
-## Getting Started
+使用支持 Node 原生扩展的环境。本项目使用 Next.js 16、React 19、TypeScript、Tailwind CSS 4、Dexie 和 better-sqlite3。
 
 ```bash
-# Install dependencies
-npm install
-
-# Create .env.local with required keys
-NEXT_PUBLIC_AMAP_KEY=your_web_js_api_key
-AMAP_SECURITY_CODE=your_security_jscode
-ADMIN_TOKEN=your_admin_secret
-
-# Development
+npm ci
 npm run dev
+```
 
-# Production build & serve
+打开 [小众点评](http://localhost:3000)。地图和列表只显示本机添加或同步的店铺。首次使用时，点击「添加第一家店」或在地图上选点即可开始记录，无需配置高德或同步身份。
+
+## 使用地图
+
+- 按 `/` 搜索店名、地址、分类和标签。只剩一个结果时，按回车打开详情。
+- 地图标记和列表使用相同的筛选条件。浏览地图后可点「搜索此区域」，也可以按评分、人均消费、是否有点评和同步状态筛选。随机探店从当前结果中挑选。
+- 地图缩放级别低于 14 时，标记只显示店铺数量。点「1」打开店铺，点更大的数字查看该处的店铺列表。放大后，单独的店铺会显示分类图标。
+- 拖动地图，滚轮或双指缩放。聚焦地图后也可用方向键、加减键和回车。点空白处可添加店铺、设置距离起点或查看附近店铺。
+- 点击图层按钮可以开关地名和店名、查看全部店铺或设置距离起点。地图选点、地图中心、当前位置、店铺都可作为距离起点。
+- 桌面拖动侧栏分隔线调宽度，手机拖动列表上沿调高度。点击把手进入全屏地图。
+- 手机端店铺列表标题旁的两个按钮依次为「刷新」和「快捷推送」，红色角标显示待推送的草稿数。头像菜单中也有这两个操作。
+- 在详情页标记「去过」或提交点评会留下探店足迹。已同步店铺支持复制详情链接，其他成员要先在自己的浏览器完成同步。
+
+## 数据与同步
+
+| 内容 | 保存位置和行为 |
+| --- | --- |
+| 店铺、点评 | IndexedDB 保存云端副本和本机修改。新增、编辑和删除产生草稿，可在「同步管理」查看、回退或推送 |
+| 普通身份 | 推送后等待管理员审批。拉取时仅处理服务器明确确认通过或拒绝的批次 |
+| 信任身份 | 推送后自动审批并刷新。自动刷新失败时可以再次拉取 |
+| 收藏、探店足迹、个人封面 | 仅保存在当前浏览器的 IndexedDB，不随推送上传 |
+| 视野、城市、排序、筛选、距离起点和同步身份 | 当前浏览器的 localStorage |
+
+数据库沿用 `XiaozhongReviewDB_v2`，个人记录保存在 `personal` 表。清除浏览器网站数据会删除本机草稿和个人记录。
+
+## 可选服务
+
+在项目根目录的 `.env.local` 中按需要设置以下变量。
+
+| 变量 | 用途 |
+| --- | --- |
+| `NEXT_PUBLIC_AMAP_KEY` | 高德 JS API 2.0 的 Web 端 Key，在构建时生效 |
+| `AMAP_SECURITY_CODE` | 高德安全密钥，由服务端地图代理使用 |
+| `ADMIN_TOKEN` | 管理后台令牌。未设置时管理接口关闭 |
+| `XIAOZHONG_DB_PATH` | 指定 `next start` 使用的现有 SQLite 文件 |
+
+未启用高德时，上海中心城区可使用随应用提供的街道图，支持搜索道路、公园和地铁站。超出范围时以网格呈现店铺相对位置。数据出处、许可和插画生成说明见 [素材说明](ASSETS.md)。
+
+需要共享时，在 [管理后台](http://localhost:3000/admin) 为成员生成邀请令牌，成员在 [同步身份](http://localhost:3000/identity) 填写令牌和昵称。保存成功会自动拉取数据。
+
+## 验证
+
+```bash
+npm run lint
+npx tsc --noEmit
+npm run test:security
+npx playwright install chromium
+npx playwright test --workers=3
 npm run build
-npm run start
 ```
 
-## Features
+Playwright 使用 3000 端口。如果没有服务在运行，测试配置会启动开发服务器。测试使用独立浏览器上下文，需要店铺的用例会自行添加店铺或模拟同步响应。
 
-- **Map-based shop browsing** — colored markers by category, InfoWindow with ratings
-- **City switcher** — AUTO mode detects city from map position, or manually pick a city
-- **POI search** — `searchNearBy` centered on the distance anchor (or map center when no anchor), dynamic radius based on zoom level, local shops merged into results
-- **Shop creation with suggestions** — name input auto-suggests nearby POIs, auto-fills address/category/phone
-- **Shop list filter & sort** — search, filter by category / sync status / review presence, and sort by recently updated / created / name / rating / distance; preferences persist to `localStorage`
-- **Distance anchor** — a resident map button (⚑) sets a persistent anchor via my location / map center / manual pick / selected shop; the anchor drives both distance sort and POI search center, shows a ★ marker on the map, and persists across sessions
-- **Offline-first sync** — dual-bucket architecture (server clones + local changes), admin approval workflow
-- **Review system** — ratings, price, comments with real-time aggregation
-- **Admin panel** — token management (normal / trusted roles), approval queue for submitted changes; trusted tokens auto-approve on push
-- **Responsive layout** — desktop two-column grid, mobile full-page scroll
+配置高德并重启开发服务器或重新构建后，运行 `AMAP_E2E=1 npx playwright test e2e/amap.spec.ts`。用例会加载真实高德底图，用杭州测试坐标检查拖动、缩放和切换全屏后的标记位置。测试店铺只存在于浏览器测试环境中。
 
-## Project Structure
+## 构建与部署
 
-```
-src/
-├── app/                    # Next.js App Router pages
-│   ├── page.tsx            # Home — map + sidebar
-│   ├── sync/page.tsx       # Sync management
-│   ├── admin/page.tsx      # Admin panel
-│   ├── identity/page.tsx   # Sync identity setup
-│   └── api/                # API routes (sync, admin, amap proxy)
-├── components/
-│   ├── map/                # MapView, MapSearchBox, CityPicker, MapActionMenu
-│   ├── shop/               # ShopCard, ShopForm, ShopList
-│   ├── review/             # ReviewForm
-│   ├── sync/               # SyncPanel, ChangeList
-│   ├── admin/              # ApprovalCard
-│   └── ui/                 # ConfirmDialog
-└── lib/
-    ├── db/index.ts         # Dexie schema, merge reads, CRUD
-    ├── types/index.ts      # TypeScript interfaces
-    ├── server/db.ts        # SQLite setup, migrations
-    ├── geo.ts              # haversine distance + formatting
-    ├── shop-list-prefs.ts  # shop list filter/sort/anchor logic + persistence
-    └── sync/               # Client-side push/pull logic
+开发和构建使用仓库下的 `data/xiaozhong.db`。构建完成后可以在本机预览生产版本。
+
+```bash
+npm run build
+XIAOZHONG_DB_PATH="$PWD/data/xiaozhong.db" npm start
 ```
 
-## Deployment
-
-Running as a systemd service (`xiaozhong-review`) on port 8088 with nginx reverse proxy (HTTPS via Certbot).
+正式环境默认使用 `~/xiaozhong-data/xiaozhong.db`，启动前需要准备好数据库文件。生产服务不会为不存在的路径自动创建空库。现有部署使用 systemd 服务 `xiaozhong-review`，监听 8088 端口，前面由 nginx 和 Certbot 提供 HTTPS。
 
 ```bash
 npm run build
 sudo systemctl restart xiaozhong-review
 ```
+
+入口位于 [首页](src/app/page.tsx)、[地图](src/components/map/MapView.tsx)、[列表和筛选](src/components/shop/ShopList.tsx)、[客户端数据库](src/lib/db/index.ts)、[同步模块](src/lib/sync/) 和 [服务端数据库](src/lib/server/db.ts)。
